@@ -102,10 +102,12 @@ $drain = [
 // 0,5,10,... run the finalizer after the drain (same as Kernel.php).
 $nowMinute = (int) date('i');
 $finalize = ($nowMinute % 5 === 0);
+$checkBounces = ($nowMinute % 15 === 0);
 
 if ($dryRun) {
     echo '[dry-run] Would call: queue:work '.http_build_query($drain['params'], '', ' ').PHP_EOL;
     echo '[dry-run] Finalize tick (minute '.$nowMinute.'): '.($finalize ? 'YES' : 'no').PHP_EOL;
+    echo '[dry-run] Bounce scan tick (minute '.$nowMinute.'): '.($checkBounces ? 'YES' : 'no').PHP_EOL;
     flock($lock, LOCK_UN);
     fclose($lock);
     exit(0);
@@ -128,6 +130,17 @@ if ($finalize) {
         $exit = $exit ?: $code;
     } catch (Throwable $e) {
         fwrite(STDERR, '[schedule.php] email:process-campaigns failed: '.$e->getMessage().PHP_EOL);
+        $exit = 1;
+    }
+}
+
+if ($checkBounces) {
+    try {
+        $code = $kernel->call('email:check-bounces');
+        echo $kernel->output().PHP_EOL;
+        $exit = $exit ?: $code;
+    } catch (Throwable $e) {
+        fwrite(STDERR, '[schedule.php] email:check-bounces failed: '.$e->getMessage().PHP_EOL);
         $exit = 1;
     }
 }

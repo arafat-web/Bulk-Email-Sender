@@ -20,6 +20,16 @@ class CampaignPreflight
      */
     public static function check(?EmailAccount $account, ?int $recipientCount = null): array
     {
+        return app(self::class)->verify($account, $recipientCount);
+    }
+
+    /**
+     * Instance method for pre-flight verification (resolvable/mockable via container).
+     *
+     * @return string[] blocking error messages (empty = ready to send)
+     */
+    public function verify(?EmailAccount $account, ?int $recipientCount = null): array
+    {
         $errors = [];
 
         // 1. Account present + active.
@@ -82,20 +92,45 @@ class CampaignPreflight
     }
 
     /**
+     * Build the Symfony EsmtpTransport for an EmailAccount.
+     *
+     * Note: EsmtpTransport's 3rd param ($tls) enables *implicit* TLS (SMTPS,
+     * port 465) when true, disables TLS when false, and auto-negotiates
+     * STARTTLS (port 587) when null. Passing true for 'tls' breaks port 587.
+     */
+    public static function buildTransport(EmailAccount $account): EsmtpTransport
+    {
+        $tls = match ($account->smtp_encryption) {
+            'ssl' => true,
+            'none' => false,
+            default => null,
+        };
+
+        $transport = new EsmtpTransport(
+            (string) $account->smtp_host,
+            (int) $account->smtp_port,
+            $tls
+        );
+
+        $stream = $transport->getStream();
+        if (method_exists($stream, 'setTimeout')) {
+            $stream->setTimeout((float) config('email_sender.mail_timeout', 30));
+        }
+
+        $transport->setUsername($account->smtp_username ?: $account->email);
+        $transport->setPassword((string) $account->smtp_password);
+
+        return $transport;
+    }
+
+    /**
      * Connect + AUTH against the SMTP server without sending any mail.
      * Returns null on success, error string on failure.
      */
     public static function checkSmtp(EmailAccount $account): ?string
     {
         try {
-            $scheme = $account->smtp_encryption === 'ssl' ? 'smtps' : 'smtp';
-            $transport = new EsmtpTransport(
-                (string) $account->smtp_host,
-                (int) $account->smtp_port,
-                $account->smtp_encryption === 'none' ? false : true
-            );
-            $transport->setUsername($account->smtp_username ?: $account->email);
-            $transport->setPassword((string) $account->smtp_password);
+            $transport = self::buildTransport($account);
 
             // start() connects + authenticates; stop() closes cleanly.
             $transport->start();

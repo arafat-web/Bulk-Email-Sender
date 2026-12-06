@@ -19,7 +19,12 @@ class OneTimeSender extends Model
         'status',
         'sent_count',
         'failed_count',
+        'bounced_count',
         'skipped_count',
+        'unique_opens_count',
+        'total_opens_count',
+        'unique_clicks_count',
+        'total_clicks_count',
         'last_error',
         'started_at',
         'completed_at',
@@ -30,7 +35,12 @@ class OneTimeSender extends Model
         'completed_at' => 'datetime',
         'sent_count' => 'integer',
         'failed_count' => 'integer',
+        'bounced_count' => 'integer',
         'skipped_count' => 'integer',
+        'unique_opens_count' => 'integer',
+        'total_opens_count' => 'integer',
+        'unique_clicks_count' => 'integer',
+        'total_clicks_count' => 'integer',
         'total_email_address' => 'integer',
     ];
 
@@ -39,9 +49,37 @@ class OneTimeSender extends Model
         return $this->hasMany(CampaignRecipient::class, 'campaign_id');
     }
 
+    public function links()
+    {
+        return $this->hasMany(CampaignLink::class, 'campaign_id');
+    }
+
+    public function linkClicks()
+    {
+        return $this->hasMany(CampaignLinkClick::class, 'campaign_id');
+    }
+
+    public function getOpenRateAttribute(): float
+    {
+        if ((int) $this->sent_count <= 0) {
+            return 0.0;
+        }
+
+        return min(100.0, round(((int) ($this->unique_opens_count ?? 0) / (int) $this->sent_count) * 100, 1));
+    }
+
+    public function getClickRateAttribute(): float
+    {
+        if ((int) $this->sent_count <= 0) {
+            return 0.0;
+        }
+
+        return min(100.0, round(((int) ($this->unique_clicks_count ?? 0) / (int) $this->sent_count) * 100, 1));
+    }
+
     public function getProcessedCountAttribute(): int
     {
-        return (int) $this->sent_count + (int) $this->failed_count + (int) $this->skipped_count;
+        return (int) $this->sent_count + (int) $this->failed_count + (int) ($this->bounced_count ?? 0) + (int) $this->skipped_count;
     }
 
     public function getPendingCountAttribute(): int
@@ -80,13 +118,15 @@ class OneTimeSender extends Model
             $counts = $this->recipients()->selectRaw('status, COUNT(*) as c')->groupBy('status')->pluck('c', 'status')->toArray();
             $sent = (int) ($counts[\App\Models\CampaignRecipient::STATUS_SENT] ?? 0);
             $failed = (int) ($counts[\App\Models\CampaignRecipient::STATUS_FAILED] ?? 0);
+            $bounced = (int) ($counts[\App\Models\CampaignRecipient::STATUS_BOUNCED] ?? 0);
             $skipped = (int) ($counts[\App\Models\CampaignRecipient::STATUS_SKIPPED] ?? 0);
-            if ($onlyIfDrifted && $sent === (int) $this->sent_count && $failed === (int) $this->failed_count && $skipped === (int) ($this->skipped_count ?? 0)) {
+            if ($onlyIfDrifted && $sent === (int) $this->sent_count && $failed === (int) $this->failed_count && $bounced === (int) ($this->bounced_count ?? 0) && $skipped === (int) ($this->skipped_count ?? 0)) {
                 return;
             }
             $this->updateQuietly([
                 'sent_count' => $sent,
                 'failed_count' => $failed,
+                'bounced_count' => $bounced,
                 'skipped_count' => $skipped,
             ]);
             $this->refresh();
@@ -112,7 +152,7 @@ class OneTimeSender extends Model
             return 0;
         }
 
-        return min(100, round((($this->sent_count + $this->failed_count + ($this->skipped_count ?? 0)) / $this->total_email_address) * 100, 2));
+        return min(100, round((($this->sent_count + $this->failed_count + ($this->bounced_count ?? 0) + ($this->skipped_count ?? 0)) / $this->total_email_address) * 100, 2));
     }
 
     /**

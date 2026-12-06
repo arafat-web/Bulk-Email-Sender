@@ -174,42 +174,33 @@ class IndividualEmailController extends Controller
         }
     }
 
-    private function parseEmailAddresses($emailString)
+    private function parseEmailAddresses($emailString, bool $checkSmtp = false): array
     {
-        $valid = [];
-        $invalid = [];
-
-        // Split by common delimiters
-        $emails = preg_split('/[,;\n\r\t]+/', $emailString);
-
-        foreach ($emails as $email) {
-            $email = trim($email);
-            if (empty($email)) {
-                continue;
-            }
-
-            if (filter_var($email, FILTER_VALIDATE_EMAIL)) {
-                $valid[] = $email;
-            } else {
-                $invalid[] = $email;
-            }
-        }
+        $tokens = \App\Services\EmailVerifier::parseList((string) $emailString);
+        $report = app(\App\Services\EmailVerifier::class)->verifyMany($tokens, checkDns: true, checkSmtp: $checkSmtp);
 
         return [
-            'valid' => array_unique($valid),
-            'invalid' => array_unique($invalid),
+            'valid' => $report['valid_emails'],
+            'invalid' => $report['invalid_emails'],
+            'report' => $report,
         ];
     }
 
     public function validateEmails(Request $request)
     {
-        $emailList = $this->parseEmailAddresses($request->recipients ?? '');
+        $deepCheck = $request->boolean('deep_check');
+        $emailList = $this->parseEmailAddresses($request->recipients ?? '', $deepCheck);
+        $report = $emailList['report'];
 
         return response()->json([
-            'valid_count' => count($emailList['valid']),
-            'invalid_count' => count($emailList['invalid']),
-            'valid_emails' => $emailList['valid'],
-            'invalid_emails' => $emailList['invalid'],
+            'valid_count' => $report['valid_count'],
+            'invalid_count' => $report['invalid_count'],
+            'risky_count' => $report['risky_count'],
+            'unknown_count' => $report['unknown_count'],
+            'valid_emails' => $report['valid_emails'],
+            'invalid_emails' => $report['invalid_emails'],
+            'results' => $report['results'],
+            'deep_check' => $deepCheck,
         ]);
     }
 }

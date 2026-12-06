@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Imports\ContactsImport;
 use App\Models\ContactTag;
 use App\Models\EmailContact;
+use App\Rules\ValidEmailAddress;
 use Exception;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -63,7 +64,7 @@ class ContactController extends Controller
     public function store(Request $request)
     {
         $validator = Validator::make($request->all(), [
-            'email' => 'required|email|unique:email_contacts,email',
+            'email' => ['required', 'email', 'unique:email_contacts,email', new ValidEmailAddress],
             'first_name' => 'nullable|string|max:255',
             'last_name' => 'nullable|string|max:255',
             'phone' => 'nullable|string|max:20',
@@ -123,7 +124,7 @@ class ContactController extends Controller
         $this->authorize('update', $contact);
 
         $validator = Validator::make($request->all(), [
-            'email' => 'required|email|unique:email_contacts,email,'.$contact->id,
+            'email' => ['required', 'email', 'unique:email_contacts,email,'.$contact->id, new ValidEmailAddress],
             'first_name' => 'nullable|string|max:255',
             'last_name' => 'nullable|string|max:255',
             'phone' => 'nullable|string|max:20',

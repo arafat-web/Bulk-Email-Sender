@@ -46,9 +46,15 @@
             </div>
 
             <div class="card mb-3">
-                <div class="card-header" style="display:flex;align-items:center;justify-content:space-between;">
+                <div class="card-header" style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
                     <h5 class="card-title">Recipients</h5>
-                    <button type="button" class="btn btn-outline-primary btn-sm" id="validateEmails">Validate Emails</button>
+                    <div class="d-flex align-items-center gap-2">
+                        <label class="form-check-label d-flex align-items-center gap-1" style="font-size:12px;color:#64748b;cursor:pointer;" title="Probe recipient MX server via SMTP RCPT TO (may return Unknown if port 25 is blocked)">
+                            <input type="checkbox" class="form-check-input m-0" id="deepVerifyCheck">
+                            Deep verify (SMTP)
+                        </label>
+                        <button type="button" class="btn btn-outline-primary btn-sm" id="validateEmails">Validate Emails</button>
+                    </div>
                 </div>
                 <div class="card-body">
                     @if($contacts->count() > 0)
@@ -104,9 +110,10 @@
 
                     <div id="emailValidation" class="d-none mt-2" style="font-size:12px;">
                         <span style="color:#16a34a;font-weight:600;" id="validCount">0</span> valid &middot;
+                        <span style="color:#d97706;font-weight:600;" id="riskyCount">0</span> risky/unknown &middot;
                         <span style="color:#ef4444;font-weight:600;" id="invalidCount">0</span> invalid &middot;
                         <span style="font-weight:600;" id="totalCount">0</span> total
-                        <div id="invalidEmailsList" class="d-none mt-1"></div>
+                        <div id="invalidEmailsList" class="d-none mt-2"></div>
                     </div>
                 </div>
             </div>
@@ -186,15 +193,35 @@ $(document).ready(function() {
 
     // ── Email validation ──
 
+    function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function(c) { return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+
     $('#validateEmails').on('click', function() {
         var r = $('#recipients').val().trim(); if (!r) return;
+        var deep = $('#deepVerifyCheck').is(':checked') ? 1 : 0;
         var b = $(this); b.prop('disabled', true).html('<span class="spinner-border spinner-border-sm me-1"></span>');
-        $.ajax({ url: '{{ route("individual-emails.validate") }}', method: 'POST', data: { recipients: r, _token: '{{ csrf_token() }}' },
+        $.ajax({ url: '{{ route("individual-emails.validate") }}', method: 'POST', data: { recipients: r, deep_check: deep, _token: '{{ csrf_token() }}' },
             success: function(res) {
-                $('#validCount').text(res.valid_count); $('#invalidCount').text(res.invalid_count);
-                $('#totalCount').text(res.valid_count + res.invalid_count); $('#emailValidation').removeClass('d-none');
-                if (res.invalid_count > 0) { var h = ''; res.invalid_emails.forEach(function(e) { h += '<span class="badge bg-danger me-1 mb-1">' + e + '</span>'; }); $('.invalid-emails-container').html(h); $('#invalidEmailsList').removeClass('d-none'); }
-                else $('#invalidEmailsList').addClass('d-none');
+                var riskyOrUnknown = (res.risky_count || 0) + (res.unknown_count || 0);
+                $('#validCount').text(res.valid_count);
+                $('#riskyCount').text(riskyOrUnknown);
+                $('#invalidCount').text(res.invalid_count);
+                $('#totalCount').text(res.valid_count + res.invalid_count);
+                $('#emailValidation').removeClass('d-none');
+
+                var details = (res.results || []).filter(function(item) {
+                    return !item.valid || item.status === 'risky' || item.status === 'unknown';
+                });
+                if (details.length > 0) {
+                    var h = details.map(function(item) {
+                        var cls = !item.valid ? 'bg-danger' : (item.status === 'risky' ? 'bg-warning text-dark' : 'bg-secondary');
+                        var label = !item.valid ? 'Invalid' : (item.exists === 'catch_all' ? 'Catch-all' : (item.status === 'unknown' ? 'Unknown' : 'Risky'));
+                        var note = item.reason ? (' — ' + item.reason) : '';
+                        return '<div class="mb-1"><span class="badge ' + cls + ' me-1">' + esc(label) + '</span><strong>' + esc(item.email) + '</strong><span class="text-muted">' + esc(note) + '</span></div>';
+                    }).join('');
+                    $('#invalidEmailsList').html(h).removeClass('d-none');
+                } else {
+                    $('#invalidEmailsList').html('<span class="badge bg-success">All addresses passed syntax' + (res.deep_check ? ', MX & SMTP checks' : ' & MX checks') + '</span>').removeClass('d-none');
+                }
             },
             error: function(xhr) { Swal.fire({ icon: 'error', title: 'Error', text: (xhr.responseJSON && xhr.responseJSON.message) || 'Validation failed' }); },
             complete: function() { b.prop('disabled', false).html('Validate Emails'); }

@@ -19,13 +19,16 @@ class SendMail extends Mailable
 
     public $recipientEmail;
 
+    public ?string $trackingPixelUrl;
+
     /**
      * Create a new message instance.
      */
-    public function __construct($mailData, $recipientEmail = null)
+    public function __construct($mailData, $recipientEmail = null, ?string $trackingPixelUrl = null)
     {
         $this->mailData = $mailData;
         $this->recipientEmail = $recipientEmail;
+        $this->trackingPixelUrl = $trackingPixelUrl;
     }
 
     /**
@@ -47,6 +50,7 @@ class SendMail extends Mailable
             view: 'emails.template',
             with: [
                 'unsubscribeUrl' => $this->unsubscribeUrl(),
+                'trackingPixelUrl' => $this->trackingPixelUrl,
             ],
         );
     }

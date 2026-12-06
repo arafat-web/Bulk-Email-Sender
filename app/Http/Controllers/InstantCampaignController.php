@@ -156,65 +156,104 @@ class InstantCampaignController extends Controller
 
                 $campaignId = $campaign->id;
                 $now = now()->toDateTimeString();
-                // Pre-create recipient rows so the tracker shows Pending totals
+                // Pre-create recipient rows so the tracker shows Pending/Skipped totals
                 // immediately — even before the queue worker picks jobs up.
                 $recipientRows = [];
-                TempMailAddress::forUser(auth()->id())->select('id', 'email')->chunkById(500, function ($rows) use (&$recipientRows, $campaignId, $now) {
-                    foreach ($rows as $row) {
-                        $email = strtolower(trim((string) $row->email));
-                        if (! filter_var($email, FILTER_VALIDATE_EMAIL)) {
-                            continue;
+                $skippedCount = 0;
+                $queuedCount = 0;
+                $offset = 0;
+                $perMinute = max(1, (int) config('email_sender.rate_per_minute', 6));
+                $interval = (int) ceil(60 / $perMinute);
+                $verifier = app(\App\Services\EmailVerifier::class);
+
+                TempMailAddress::forUser(auth()->id())
+                    ->select('id', 'email', 'first_name', 'last_name', 'company', 'phone', 'notes')
+                    ->chunkById(500, function ($rows) use (&$recipientRows, &$skippedCount, &$queuedCount, &$offset, $campaignId, $now, $mailData, $useDelay, $interval, $verifier) {
+                        foreach ($rows as $row) {
+                            $email = strtolower(trim((string) $row->email));
+                            if ($email === '') {
+                                continue;
+                            }
+
+                            // Deduplicate within the same campaign so duplicate CSV rows
+                            // neither inflate counters nor send twice.
+                            if (isset($recipientRows[$email])) {
+                                continue;
+                            }
+
+                            $verification = $verifier->verify($email, checkDns: true, checkSmtp: false);
+                            if (! $verification['valid']) {
+                                Log::warning('Invalid email address skipped: '.$email, ['reason' => $verification['reason']]);
+                                $recipientRows[$email] = [
+                                    'campaign_id' => $campaignId,
+                                    'email' => $email,
+                                    'status' => \App\Models\CampaignRecipient::STATUS_SKIPPED,
+                                    'error' => $verification['reason'] ?? 'Invalid email',
+                                    'created_at' => $now,
+                                    'updated_at' => $now,
+                                ];
+                                $skippedCount++;
+                                continue;
+                            }
+
+                            if (\App\Models\EmailUnsubscribe::isUnsubscribed($email)) {
+                                Log::info('Skipped unsubscribed recipient: '.$email);
+                                $recipientRows[$email] = [
+                                    'campaign_id' => $campaignId,
+                                    'email' => $email,
+                                    'status' => \App\Models\CampaignRecipient::STATUS_SKIPPED,
+                                    'error' => 'Unsubscribed',
+                                    'created_at' => $now,
+                                    'updated_at' => $now,
+                                ];
+                                $skippedCount++;
+                                continue;
+                            }
+
+                            $recipientRows[$email] = [
+                                'campaign_id' => $campaignId,
+                                'email' => $email,
+                                'status' => \App\Models\CampaignRecipient::STATUS_QUEUED,
+                                'error' => null,
+                                'created_at' => $now,
+                                'updated_at' => $now,
+                            ];
+                            $queuedCount++;
+
+                            // Pass the uploaded row so per-recipient [keywords] resolve from CSV data
+                            $job = SendEmailJob::dispatch(
+                                $email,
+                                $mailData,
+                                $row->only(['email', 'first_name', 'last_name', 'company', 'phone', 'notes'])
+                            );
+                            if ($useDelay) {
+                                $job->onQueue('emails')->delay(now()->addSeconds($offset * $interval));
+                            }
+                            $offset++;
                         }
-                        $recipientRows[$email] = [
-                            'campaign_id' => $campaignId,
-                            'email' => $email,
-                            'status' => 'queued',
-                            'created_at' => $now,
-                            'updated_at' => $now,
-                        ];
-                    }
-                });
+                    });
+
+                if ($queuedCount === 0) {
+                    DB::rollBack();
+
+                    return back()->with('error', 'All recipients in this file are invalid or unsubscribed. No emails were queued.');
+                }
+
                 foreach (array_chunk($recipientRows, 500, true) as $chunk) {
                     \App\Models\CampaignRecipient::upsert(
                         array_values($chunk),
                         ['campaign_id', 'email'],
-                        ['status', 'updated_at']
+                        ['status', 'error', 'updated_at']
                     );
                 }
-                // True total = valid rows we actually queued (invalid ones never become jobs).
-                $queuedTotal = count($recipientRows);
-                $preSkipped = $emailCount - $queuedTotal;
-                if ($queuedTotal !== $emailCount) {
-                    $campaign->update(['total_email_address' => $queuedTotal]);
-                }
 
-                TempMailAddress::forUser(auth()->id())->select('id', 'email', 'first_name', 'last_name', 'company', 'phone', 'notes')->chunkById(500, function ($rows) use ($mailData, $useDelay) {
-                    static $offset = 0;
-                    // Stagger upfront so middleware releases rarely fire —
-                    // releases increment attempts, risking MaxAttemptsExceeded
-                    // for back-of-queue jobs. Matches the smtp-account limiter.
-                    $perMinute = max(1, (int) config('email_sender.rate_per_minute', 6));
-                    $interval = (int) ceil(60 / $perMinute);
-                    foreach ($rows as $row) {
-                        if (! filter_var($row->email, FILTER_VALIDATE_EMAIL)) {
-                            Log::warning('Invalid email address skipped: '.$row->email);
-                            continue;
-                        }
-                        if (\App\Models\EmailUnsubscribe::isUnsubscribed($row->email)) {
-                            Log::info('Skipped unsubscribed recipient: '.$row->email);
-                            continue;
-                        }
-                        // Pass the uploaded row so per-recipient [keywords] resolve from CSV data
-                        $job = SendEmailJob::dispatch($row->email, $mailData, $row->only(['email', 'first_name', 'last_name', 'company', 'phone', 'notes']));
-                        if ($useDelay) {
-                            $job->onQueue('emails')->delay(now()->addSeconds($offset * $interval));
-                        }
-                        $offset++;
-                    }
-                });
-
-                // Update campaign status
-                $campaign->update(['status' => 'queued']);
+                // True total = unique valid rows (queued + pre-skipped unsubscribed).
+                $uniqueTotal = count($recipientRows);
+                $campaign->update([
+                    'total_email_address' => $uniqueTotal,
+                    'skipped_count' => $skippedCount,
+                    'status' => 'queued',
+                ]);
 
                 // Touch last_used_at now; emails_sent is incremented per-job in SendEmailJob
                 // to avoid double-counting (previously incremented here AND per job)
@@ -225,8 +264,10 @@ class InstantCampaignController extends Controller
                 // Clear temporary data for this user only
                 TempMailAddress::forUser(auth()->id())->delete();
 
+                $skipNote = $skippedCount > 0 ? ' ('.number_format($skippedCount).' unsubscribed skipped)' : '';
+
                 return redirect()->route('campaigns.show', $campaign)->with([
-                    'message' => 'Success! Instant campaign launched using "'.$defaultEmailAccount->name.'". '.number_format($queuedTotal ?? $emailCount).' emails queued — watch live progress below.',
+                    'message' => 'Success! Instant campaign launched using "'.$defaultEmailAccount->name.'". '.number_format($queuedCount).' emails queued'.$skipNote.' — watch live progress below.',
                 ]);
 
             } catch (ValidationException $e) {

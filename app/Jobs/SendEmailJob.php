@@ -8,6 +8,9 @@ use App\Models\EmailAccount;
 use App\Models\EmailContact;
 use App\Models\EmailKeyword;
 use App\Models\OneTimeSender;
+use App\Services\DeliveryTracker;
+use App\Services\EmailTrackingInjector;
+use App\Services\EmailVerifier;
 use Exception;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -72,10 +75,11 @@ class SendEmailJob implements ShouldQueue
     public function handle(): void
     {
         try {
-            // Validate email address
-            if (! filter_var($this->email, FILTER_VALIDATE_EMAIL)) {
-                Log::warning('Invalid email address skipped in job: '.$this->email);
-                $this->updateCampaignStats('skipped', 'Invalid email address');
+            // Multi-layer validation (RFC syntax, disposable, DNS/MX)
+            $verification = app(EmailVerifier::class)->verify((string) $this->email, checkDns: true, checkSmtp: false);
+            if (! $verification['valid']) {
+                Log::warning('Invalid email address skipped in job: '.$this->email, ['reason' => $verification['reason']]);
+                $this->updateCampaignStats('skipped', $verification['reason'] ?? 'Invalid email address');
 
                 return;
             }
@@ -114,8 +118,8 @@ class SendEmailJob implements ShouldQueue
             Config::set('mail.from.name', $emailAccount->from_name);
 
             // Additional SMTP settings for better delivery
-            Config::set('mail.mailers.smtp.timeout', 30);
-            Config::set('mail.mailers.smtp.local_domain', env('MAIL_EHLO_DOMAIN'));
+            Config::set('mail.mailers.smtp.timeout', (int) config('email_sender.mail_timeout', 30));
+            Config::set('mail.mailers.smtp.local_domain', config('mail.mailers.smtp.local_domain'));
 
             // Purge the mail manager to ensure fresh configuration
             app('mail.manager')->purge('smtp');
@@ -123,8 +127,17 @@ class SendEmailJob implements ShouldQueue
             // Personalize subject/body with admin-defined dynamic keywords (e.g. [company_name], [name])
             $personalizedMailData = $this->personalizeMailData();
 
-            // Send the email
-            Mail::to($this->email)->send(new SendMail($personalizedMailData, $this->email));
+            // Inject open pixel + wrap outbound links for click tracking
+            $tracked = app(EmailTrackingInjector::class)->prepare(
+                (string) ($personalizedMailData['body'] ?? ''),
+                isset($personalizedMailData['campaign_id']) ? (int) $personalizedMailData['campaign_id'] : null,
+                (string) $this->email
+            );
+            $personalizedMailData['body'] = $tracked['body'];
+
+            // Send the email and capture SMTP acceptance proof (Message-ID + 250 response)
+            $sentMessage = Mail::to($this->email)->send(new SendMail($personalizedMailData, $this->email, $tracked['pixel_url']));
+            $proof = DeliveryTracker::extractDeliveryProof($sentMessage);
 
             // Update contact last_emailed_at if contact exists
             EmailContact::where('email', $this->email)
@@ -135,7 +148,7 @@ class SendEmailJob implements ShouldQueue
             $emailAccount->update(['last_used_at' => now()]);
 
             // Track sent in campaign
-            $this->updateCampaignStats('sent');
+            $this->updateCampaignStats('sent', null, $proof);
 
             // Log successful send (only for debugging if needed)
             if (config('app.debug')) {
@@ -158,6 +171,13 @@ class SendEmailJob implements ShouldQueue
 
             // Bump per-recipient attempt counter so the tracker shows retries.
             $this->touchRecipientAttempt($e->getMessage());
+
+            if (DeliveryTracker::isRecipientHardBounce($e->getMessage())) {
+                DeliveryTracker::markContactBounced((string) $this->email);
+                $this->updateCampaignStats('bounced', $e->getMessage());
+
+                return; // Permanent recipient rejection — don't retry
+            }
 
             // Count a failure only on the final attempt (retries don't double-count).
             $isFinalAttempt = false;
@@ -197,8 +217,12 @@ class SendEmailJob implements ShouldQueue
                 $existing = CampaignRecipient::where('campaign_id', $campaignId)
                     ->where('email', strtolower(trim($this->email)))
                     ->first();
-                if (! $existing || $existing->status !== CampaignRecipient::STATUS_FAILED) {
-                    $this->updateCampaignStats('failed', $exception->getMessage());
+                if (! $existing || ! in_array($existing->status, [CampaignRecipient::STATUS_FAILED, CampaignRecipient::STATUS_BOUNCED], true)) {
+                    $outcome = DeliveryTracker::isRecipientHardBounce($exception->getMessage()) ? 'bounced' : 'failed';
+                    if ($outcome === 'bounced') {
+                        DeliveryTracker::markContactBounced((string) $this->email);
+                    }
+                    $this->updateCampaignStats($outcome, $exception->getMessage());
                 } else {
                     $this->touchRecipientAttempt($exception->getMessage());
                 }
@@ -273,78 +297,25 @@ class SendEmailJob implements ShouldQueue
     /**
      * Update campaign statistics (realtime counters + per-recipient row).
      * Uses atomic increments so parallel queue workers stay accurate.
+     *
+     * @param  array{message_id?:?string, smtp_response?:?string}  $proof
      */
-    private function updateCampaignStats(string $status, ?string $error = null): void
+    private function updateCampaignStats(string $status, ?string $error = null, array $proof = []): void
     {
-        try {
-            $campaignId = $this->mailData['campaign_id'] ?? null;
-            if (! $campaignId) {
-                return;
-            }
+        $recipientStatus = match ($status) {
+            'failed' => CampaignRecipient::STATUS_FAILED,
+            'bounced' => CampaignRecipient::STATUS_BOUNCED,
+            'skipped' => CampaignRecipient::STATUS_SKIPPED,
+            default => CampaignRecipient::STATUS_SENT,
+        };
 
-            $campaign = OneTimeSender::find($campaignId);
-            if (! $campaign) {
-                return;
-            }
-
-            $recipientStatus = match ($status) {
-                'failed' => CampaignRecipient::STATUS_FAILED,
-                'skipped' => CampaignRecipient::STATUS_SKIPPED,
-                default => CampaignRecipient::STATUS_SENT,
-            };
-
-            // Transition-aware counters: only bump the NEW status column and
-            // decrement the OLD one. Fixes the realtime stall where retries
-            // pushed processed > total and the tracker froze at 100% early.
-            $email = strtolower(trim($this->email));
-            $existing = CampaignRecipient::where('campaign_id', $campaignId)->where('email', $email)->first();
-            $previous = $existing?->status;
-            if ($previous === $recipientStatus) {
-                // Same-state retry (e.g. double delivery callback): touch
-                // timestamps but don't inflate counters.
-                $existing->update([
-                    'error' => $error ? substr($error, 0, 1000) : null,
-                    'sent_at' => $recipientStatus === CampaignRecipient::STATUS_SENT ? now() : $existing->sent_at,
-                ]);
-            } else {
-                CampaignRecipient::updateOrCreate(
-                    ['campaign_id' => $campaignId, 'email' => $email],
-                    [
-                        'status' => $recipientStatus,
-                        'error' => $error ? substr($error, 0, 1000) : null,
-                        'sent_at' => $recipientStatus === CampaignRecipient::STATUS_SENT ? now() : null,
-                    ]
-                );
-                $column = match ($recipientStatus) {
-                    CampaignRecipient::STATUS_FAILED => 'failed_count',
-                    CampaignRecipient::STATUS_SKIPPED => 'skipped_count',
-                    default => 'sent_count',
-                };
-                $campaign->increment($column);
-                $prevColumn = match ($previous) {
-                    CampaignRecipient::STATUS_FAILED => 'failed_count',
-                    CampaignRecipient::STATUS_SKIPPED => 'skipped_count',
-                    CampaignRecipient::STATUS_SENT => 'sent_count',
-                    default => null,
-                };
-                if ($prevColumn && $prevColumn !== $column) {
-                    $campaign->decrement($prevColumn);
-                }
-            }
-
-            if ($error && $recipientStatus !== CampaignRecipient::STATUS_SENT) {
-                $campaign->update(['last_error' => substr($error, 0, 1000)]);
-            }
-
-            // Refresh + auto-complete when every recipient is processed.
-            $campaign->refresh();
-            $campaign->refreshStatusFromCounters();
-        } catch (Exception $e) {
-            Log::error('Failed to update campaign stats', [
-                'campaign_id' => $this->mailData['campaign_id'] ?? null,
-                'error' => $e->getMessage(),
-            ]);
-        }
+        DeliveryTracker::recordOutcome(
+            isset($this->mailData['campaign_id']) ? (int) $this->mailData['campaign_id'] : null,
+            (string) $this->email,
+            $recipientStatus,
+            $error,
+            $proof
+        );
     }
 
     /**

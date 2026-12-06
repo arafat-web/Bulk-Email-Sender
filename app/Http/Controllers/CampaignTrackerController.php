@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\CampaignLink;
+use App\Models\CampaignLinkClick;
 use App\Models\CampaignRecipient;
 use App\Models\OneTimeSender;
 use Illuminate\Http\Request;
@@ -70,7 +72,9 @@ class CampaignTrackerController extends Controller
         $search = trim((string) $request->get('q', ''));
 
         $recipients = CampaignRecipient::forCampaign($campaign->id)
-            ->when($status && in_array($status, ['queued', 'sent', 'failed', 'skipped'], true), fn ($q) => $q->where('status', $status))
+            ->when($status === 'opened', fn ($q) => $q->whereNotNull('opened_at'))
+            ->when($status === 'clicked', fn ($q) => $q->where('click_count', '>', 0))
+            ->when($status && in_array($status, ['queued', 'sent', 'failed', 'bounced', 'skipped'], true), fn ($q) => $q->where('status', $status))
             ->when($search !== '', fn ($q) => $q->where('email', 'like', "%{$search}%"))
             ->latest()
             ->paginate(50);
@@ -269,16 +273,34 @@ class CampaignTrackerController extends Controller
             ->toArray();
 
         $recipients = (clone $base)
-            ->when($status && in_array($status, ['queued', 'sent', 'failed', 'skipped'], true), fn ($q) => $q->where('status', $status))
+            ->when($status === 'opened', fn ($q) => $q->whereNotNull('opened_at'))
+            ->when($status === 'clicked', fn ($q) => $q->where('click_count', '>', 0))
+            ->when($status && in_array($status, ['queued', 'sent', 'failed', 'bounced', 'skipped'], true), fn ($q) => $q->where('status', $status))
             ->when($search !== '', fn ($q) => $q->where('email', 'like', "%{$search}%"))
             ->latest()
             ->paginate(50);
 
         $recentFailures = CampaignRecipient::forCampaign($campaign->id)
-            ->withStatus(CampaignRecipient::STATUS_FAILED)
+            ->whereIn('status', [CampaignRecipient::STATUS_FAILED, CampaignRecipient::STATUS_BOUNCED])
             ->latest()
             ->take(10)
             ->get(['email', 'error', 'attempts', 'updated_at']);
+
+        $links = CampaignLink::where('campaign_id', $campaign->id)
+            ->orderByDesc('clicks_count')
+            ->take(20)
+            ->get(['id', 'url', 'clicks_count', 'unique_clicks_count']);
+
+        $recentClicks = CampaignLinkClick::with(['recipient:id,email', 'link:id,url'])
+            ->where('campaign_id', $campaign->id)
+            ->latest('clicked_at')
+            ->take(15)
+            ->get()
+            ->map(fn ($c) => [
+                'email' => $c->recipient?->email,
+                'url' => $c->link?->url,
+                'clicked_at' => $c->clicked_at?->toDateTimeString(),
+            ]);
 
         return [
             'campaign' => $this->serialize($campaign, $statusCounts),
@@ -288,9 +310,20 @@ class CampaignTrackerController extends Controller
                 'status' => $r->status,
                 'attempts' => $r->attempts,
                 'error' => $r->error,
+                'message_id' => $r->message_id,
+                'smtp_response' => $r->smtp_response,
+                'bounced_at' => $r->bounced_at?->toDateTimeString(),
                 'sent_at' => $r->sent_at?->toDateTimeString(),
+                'opened_at' => $r->opened_at?->toDateTimeString(),
+                'last_opened_at' => $r->last_opened_at?->toDateTimeString(),
+                'open_count' => (int) ($r->open_count ?? 0),
+                'click_count' => (int) ($r->click_count ?? 0),
+                'first_clicked_at' => $r->first_clicked_at?->toDateTimeString(),
                 'updated_at' => $r->updated_at?->toDateTimeString(),
             ])->values(),
+            'links' => $links,
+            'recent_clicks' => $recentClicks,
+            'timeline' => $this->engagementTimeline($campaign),
             'pagination' => [
                 'current_page' => $recipients->currentPage(),
                 'last_page' => $recipients->lastPage(),
@@ -301,13 +334,79 @@ class CampaignTrackerController extends Controller
         ];
     }
 
+    /**
+     * Stream full campaign analytics & recipient list as CSV.
+     * GET /campaigns/{campaign}/export
+     */
+    public function export(OneTimeSender $campaign)
+    {
+        $campaign->refreshStatusFromCounters();
+        $filename = 'campaign-'.$campaign->id.'-report-'.now()->format('Y-m-d-His').'.csv';
+
+        return response()->streamDownload(function () use ($campaign) {
+            $handle = fopen('php://output', 'w');
+            fwrite($handle, "\xEF\xBB\xBF");
+
+            fputcsv($handle, ['Campaign Report', $campaign->subject ?: '(no subject)']);
+            fputcsv($handle, ['Total', $campaign->total_email_address, 'Sent', $campaign->sent_count, 'Failed', $campaign->failed_count, 'Bounced', $campaign->bounced_count ?? 0, 'Skipped', $campaign->skipped_count ?? 0]);
+            fputcsv($handle, ['Unique Opens', $campaign->unique_opens_count ?? 0, 'Open Rate %', $campaign->open_rate, 'Unique Clicks', $campaign->unique_clicks_count ?? 0, 'Click Rate %', $campaign->click_rate]);
+            fputcsv($handle, []);
+            fputcsv($handle, ['email', 'status', 'attempts', 'opened', 'open_count', 'opened_at', 'clicked', 'click_count', 'first_clicked_at', 'message_id', 'smtp_response', 'error', 'sent_at', 'bounced_at']);
+
+            CampaignRecipient::forCampaign($campaign->id)
+                ->orderBy('id')
+                ->chunkById(500, function ($rows) use ($handle) {
+                    foreach ($rows as $r) {
+                        fputcsv($handle, [
+                            $r->email,
+                            $r->status,
+                            $r->attempts,
+                            $r->opened_at ? 'yes' : 'no',
+                            (int) ($r->open_count ?? 0),
+                            $r->opened_at?->format('Y-m-d H:i:s') ?? '',
+                            ((int) ($r->click_count ?? 0) > 0) ? 'yes' : 'no',
+                            (int) ($r->click_count ?? 0),
+                            $r->first_clicked_at?->format('Y-m-d H:i:s') ?? '',
+                            $r->message_id ?? '',
+                            $r->smtp_response ?? '',
+                            $r->error ?? '',
+                            $r->sent_at?->format('Y-m-d H:i:s') ?? '',
+                            $r->bounced_at?->format('Y-m-d H:i:s') ?? '',
+                        ]);
+                    }
+                });
+
+            fclose($handle);
+        }, $filename, ['Content-Type' => 'text/csv']);
+    }
+
+    /**
+     * Render printable / Save-as-PDF campaign report.
+     * GET /campaigns/{campaign}/report
+     */
+    public function report(OneTimeSender $campaign)
+    {
+        $campaign->refreshStatusFromCounters();
+        $links = CampaignLink::where('campaign_id', $campaign->id)
+            ->orderByDesc('clicks_count')
+            ->get();
+        $recipients = CampaignRecipient::forCampaign($campaign->id)
+            ->orderByDesc('click_count')
+            ->orderByDesc('open_count')
+            ->limit(500)
+            ->get();
+
+        return view('campaigns.report', compact('campaign', 'links', 'recipients'));
+    }
+
     private function serialize(OneTimeSender $campaign, ?array $statusCounts = null): array
     {
         $total = (int) $campaign->total_email_address;
         $sent = (int) $campaign->sent_count;
         $failed = (int) $campaign->failed_count;
+        $bounced = (int) ($campaign->bounced_count ?? 0);
         $skipped = (int) ($campaign->skipped_count ?? 0);
-        $processed = $sent + $failed + $skipped;
+        $processed = $sent + $failed + $bounced + $skipped;
         $pending = max(0, $total - $processed);
         $progress = $total > 0 ? round(($processed / $total) * 100, 1) : 0;
 
@@ -327,7 +426,14 @@ class CampaignTrackerController extends Controller
             'total' => $total,
             'sent' => $sent,
             'failed' => $failed,
+            'bounced' => $bounced,
             'skipped' => $skipped,
+            'unique_opens' => (int) ($campaign->unique_opens_count ?? 0),
+            'total_opens' => (int) ($campaign->total_opens_count ?? 0),
+            'unique_clicks' => (int) ($campaign->unique_clicks_count ?? 0),
+            'total_clicks' => (int) ($campaign->total_clicks_count ?? 0),
+            'open_rate' => $campaign->open_rate,
+            'click_rate' => $campaign->click_rate,
             'pending' => $pending,
             'processed' => $processed,
             'progress' => $progress,
@@ -344,6 +450,47 @@ class CampaignTrackerController extends Controller
             'live_url' => route('campaigns.live', $campaign),
             'feed_url' => route('campaigns.feed', $campaign),
         ];
+    }
+
+    /**
+     * Hourly timeline of opens and clicks for the live Chart.js graph.
+     *
+     * @return array{labels:array<int, string>, opens:array<int, int>, clicks:array<int, int>}
+     */
+    private function engagementTimeline(OneTimeSender $campaign): array
+    {
+        try {
+            $opensByHour = [];
+            CampaignRecipient::forCampaign($campaign->id)
+                ->whereNotNull('opened_at')
+                ->get(['opened_at'])
+                ->each(function ($row) use (&$opensByHour) {
+                    $bucket = $row->opened_at->format('M d H:00');
+                    $opensByHour[$bucket] = ($opensByHour[$bucket] ?? 0) + 1;
+                });
+
+            $clicksByHour = [];
+            CampaignLinkClick::where('campaign_id', $campaign->id)
+                ->get(['clicked_at'])
+                ->each(function ($row) use (&$clicksByHour) {
+                    if ($row->clicked_at) {
+                        $bucket = $row->clicked_at->format('M d H:00');
+                        $clicksByHour[$bucket] = ($clicksByHour[$bucket] ?? 0) + 1;
+                    }
+                });
+
+            $labels = array_values(array_unique(array_merge(array_keys($opensByHour), array_keys($clicksByHour))));
+            sort($labels);
+            $labels = array_slice($labels, -24);
+
+            return [
+                'labels' => $labels,
+                'opens' => array_map(fn ($l) => $opensByHour[$l] ?? 0, $labels),
+                'clicks' => array_map(fn ($l) => $clicksByHour[$l] ?? 0, $labels),
+            ];
+        } catch (\Throwable $t) {
+            return ['labels' => [], 'opens' => [], 'clicks' => []];
+        }
     }
 
     /**

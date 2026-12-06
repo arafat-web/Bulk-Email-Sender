@@ -6,6 +6,7 @@ use App\Http\Controllers\ContactTagController;
 use App\Http\Controllers\EmailAccountController;
 use App\Http\Controllers\EmailKeywordController;
 use App\Http\Controllers\EmailTemplateController;
+use App\Http\Controllers\EmailTrackingController;
 use App\Http\Controllers\HomeController;
 use App\Http\Controllers\IndividualEmailController;
 use App\Http\Controllers\InstantCampaignController;
@@ -85,6 +86,8 @@ Route::middleware('auth')->group(function () {
     Route::get('/campaigns/{campaign}', [CampaignTrackerController::class, 'show'])->name('campaigns.show');
     Route::get('/campaigns/{campaign}/live', [CampaignTrackerController::class, 'live'])->name('campaigns.live');
     Route::get('/campaigns/{campaign}/feed', [CampaignTrackerController::class, 'feed'])->name('campaigns.feed');
+    Route::get('/campaigns/{campaign}/export', [CampaignTrackerController::class, 'export'])->name('campaigns.export');
+    Route::get('/campaigns/{campaign}/report', [CampaignTrackerController::class, 'report'])->name('campaigns.report');
     Route::post('/campaigns/{campaign}/retry-failed', [CampaignTrackerController::class, 'retryFailed'])->name('campaigns.retry-failed');
 
     // Contact Tag Management Routes
@@ -96,3 +99,7 @@ Route::middleware('auth')->group(function () {
 Route::get('/unsubscribe', [UnsubscribeController::class, 'show'])->name('unsubscribe.show');
 Route::post('/unsubscribe', [UnsubscribeController::class, 'store'])->name('unsubscribe.store');
 Route::post('/unsubscribe/one-click', [UnsubscribeController::class, 'oneClick'])->name('unsubscribe.one-click');
+
+// Public open & click tracking endpoints (NO auth — hit from recipient inboxes).
+Route::get('/t/o/{token}.png', [EmailTrackingController::class, 'open'])->where('token', '[A-Za-z0-9]+')->name('track.open');
+Route::get('/t/c/{token}/{link}', [EmailTrackingController::class, 'click'])->where(['token' => '[A-Za-z0-9]+', 'link' => '[0-9]+'])->name('track.click');

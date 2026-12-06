@@ -8,7 +8,9 @@ use App\Models\EmailAccount;
 use App\Models\EmailContact;
 use App\Models\EmailKeyword;
 use App\Models\OneTimeSender;
-use Illuminate\Support\Facades\Log;
+use App\Services\DeliveryTracker;
+use App\Services\EmailTrackingInjector;
+use App\Services\EmailVerifier;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -104,6 +106,7 @@ class SendIndividualEmailJob implements ShouldQueue
                 'mail.mailers.smtp.username' => $this->emailAccount->smtp_username ?: $this->emailAccount->email,
                 'mail.mailers.smtp.password' => $this->emailAccount->smtp_password,
                 'mail.mailers.smtp.encryption' => $this->emailAccount->smtp_encryption === 'none' ? null : $this->emailAccount->smtp_encryption,
+                'mail.mailers.smtp.timeout' => (int) config('email_sender.mail_timeout', 30),
                 'mail.from.address' => $this->emailAccount->email,
                 'mail.from.name' => $this->emailAccount->from_name ?? 'BulkMailer',
             ]);
@@ -112,6 +115,7 @@ class SendIndividualEmailJob implements ShouldQueue
             app('mail.manager')->purge('smtp');
 
             $keywords = EmailKeyword::activeMap();
+            $verifier = app(EmailVerifier::class);
 
             if ($this->isBulk) {
                 // Send bulk as individual messages to avoid exposing recipients to each other.
@@ -123,8 +127,9 @@ class SendIndividualEmailJob implements ShouldQueue
                 $lastTransientError = null;
                 $transientFailures = [];
                 foreach ($recipients as $recipient) {
-                    if (! filter_var($recipient, FILTER_VALIDATE_EMAIL)) {
-                        $this->trackRecipient($recipient, 'skipped', 'Invalid email address');
+                    $verification = $verifier->verify((string) $recipient, checkDns: true, checkSmtp: false);
+                    if (! $verification['valid']) {
+                        $this->trackRecipient((string) $recipient, 'skipped', $verification['reason'] ?? 'Invalid email address');
                         continue;
                     }
                     if (\App\Models\EmailUnsubscribe::isUnsubscribed($recipient)) {
@@ -139,15 +144,25 @@ class SendIndividualEmailJob implements ShouldQueue
                     }
                     [$subject, $body] = $this->personalize($keywords, $recipient);
                     try {
-                        Mail::to($recipient)->send(new IndividualMail($subject, $body, $recipient));
+                        $tracked = app(EmailTrackingInjector::class)->prepare(
+                            (string) $body,
+                            $this->campaignId ? (int) $this->campaignId : null,
+                            (string) $recipient
+                        );
+                        $sentMessage = Mail::to($recipient)->send(new IndividualMail($subject, $tracked['body'], $recipient, $tracked['pixel_url']));
+                        $proof = DeliveryTracker::extractDeliveryProof($sentMessage);
                         $sentCount++;
-                        $this->trackRecipient($recipient, 'sent');
+                        $this->trackRecipient($recipient, 'sent', null, $proof);
                     } catch (\Throwable $e) {
                         // Permanent 5xx (mailbox unknown, rejected content, blocked sender):
                         // record + continue, never retry the whole batch for these.
                         if ($this->isPermanentFailure($e->getMessage())) {
                             \Log::warning('Permanent send failure, skipping recipient', ['to' => $recipient, 'error' => $e->getMessage()]);
-                            $this->trackRecipient($recipient, 'failed', $e->getMessage());
+                            $outcome = DeliveryTracker::isRecipientHardBounce($e->getMessage()) ? 'bounced' : 'failed';
+                            if ($outcome === 'bounced') {
+                                DeliveryTracker::markContactBounced((string) $recipient);
+                            }
+                            $this->trackRecipient($recipient, $outcome, $e->getMessage());
                             continue;
                         }
                         // Transient (421/450/451/connection timeout/rate-limit 550):
@@ -182,6 +197,12 @@ class SendIndividualEmailJob implements ShouldQueue
             } else {
                 // Send individual email (single recipient)
                 $recipient = is_array($this->recipients) ? $this->recipients[0] : $this->recipients;
+                $verification = $verifier->verify((string) $recipient, checkDns: true, checkSmtp: false);
+                if (! $verification['valid']) {
+                    $this->trackRecipient((string) $recipient, 'skipped', $verification['reason'] ?? 'Invalid email address');
+
+                    return;
+                }
                 if (\App\Models\EmailUnsubscribe::isUnsubscribed($recipient)) {
                     \Log::info('Skipped unsubscribed recipient: '.$recipient);
                     $this->trackRecipient($recipient, 'skipped', 'Unsubscribed');
@@ -190,10 +211,20 @@ class SendIndividualEmailJob implements ShouldQueue
                 }
                 try {
                     [$subject, $body] = $this->personalize($keywords, $recipient);
-                    Mail::to($recipient)->send(new IndividualMail($subject, $body, $recipient));
+                    $tracked = app(EmailTrackingInjector::class)->prepare(
+                        (string) $body,
+                        $this->campaignId ? (int) $this->campaignId : null,
+                        (string) $recipient
+                    );
+                    $sentMessage = Mail::to($recipient)->send(new IndividualMail($subject, $tracked['body'], $recipient, $tracked['pixel_url']));
+                    $proof = DeliveryTracker::extractDeliveryProof($sentMessage);
                 } catch (\Throwable $e) {
                     if ($this->isPermanentFailure($e->getMessage())) {
-                        $this->trackRecipient($recipient, 'failed', $e->getMessage());
+                        $outcome = DeliveryTracker::isRecipientHardBounce($e->getMessage()) ? 'bounced' : 'failed';
+                        if ($outcome === 'bounced') {
+                            DeliveryTracker::markContactBounced((string) $recipient);
+                        }
+                        $this->trackRecipient($recipient, $outcome, $e->getMessage());
 
                         return; // permanent: counted, no retry
                     }
@@ -205,7 +236,7 @@ class SendIndividualEmailJob implements ShouldQueue
                     $this->touchRecipientError($recipient, $e->getMessage());
                     throw $e; // transient: backoff + retry
                 }
-                $this->trackRecipient($recipient, 'sent');
+                $this->trackRecipient($recipient, 'sent', null, $proof);
                 $this->updateContactsLastEmailed([$recipient]);
                 $this->emailAccount->increment('emails_sent');
                 $this->emailAccount->update(['last_used_at' => now()]);
@@ -229,62 +260,25 @@ class SendIndividualEmailJob implements ShouldQueue
     /**
      * Report one recipient outcome to the realtime tracker (if linked to a campaign).
      * Never throws — tracking must not break sending.
+     *
+     * @param  array{message_id?:?string, smtp_response?:?string}  $proof
      */
-    private function trackRecipient(string $email, string $outcome, ?string $error = null): void
+    private function trackRecipient(string $email, string $outcome, ?string $error = null, array $proof = []): void
     {
-        try {
-            if (! $this->campaignId || ! filter_var($email, FILTER_VALIDATE_EMAIL)) {
-                return;
-            }
-            $campaign = OneTimeSender::find($this->campaignId);
-            if (! $campaign) {
-                return;
-            }
-            $newStatus = $outcome === 'sent' ? CampaignRecipient::STATUS_SENT
-                : ($outcome === 'failed' ? CampaignRecipient::STATUS_FAILED : CampaignRecipient::STATUS_SKIPPED);
-            $key = strtolower(trim($email));
-            $existing = CampaignRecipient::where('campaign_id', $this->campaignId)->where('email', $key)->first();
-            $previous = $existing?->status;
-            if ($previous === $newStatus) {
-                $existing->update([
-                    'error' => $error ? substr($error, 0, 1000) : null,
-                    'sent_at' => $newStatus === CampaignRecipient::STATUS_SENT ? now() : $existing->sent_at,
-                ]);
-            } else {
-                CampaignRecipient::updateOrCreate(
-                    ['campaign_id' => $this->campaignId, 'email' => $key],
-                    [
-                        'status' => $newStatus,
-                        'error' => $error ? substr($error, 0, 1000) : null,
-                        'sent_at' => $newStatus === CampaignRecipient::STATUS_SENT ? now() : null,
-                    ]
-                );
-                $column = match ($newStatus) {
-                    CampaignRecipient::STATUS_FAILED => 'failed_count',
-                    CampaignRecipient::STATUS_SKIPPED => 'skipped_count',
-                    default => 'sent_count',
-                };
-                $campaign->increment($column);
-                $prevColumn = match ($previous) {
-                    CampaignRecipient::STATUS_FAILED => 'failed_count',
-                    CampaignRecipient::STATUS_SKIPPED => 'skipped_count',
-                    CampaignRecipient::STATUS_SENT => 'sent_count',
-                    default => null,
-                };
-                if ($prevColumn && $prevColumn !== $column) {
-                    $campaign->decrement($prevColumn);
-                }
-            }
+        $newStatus = match ($outcome) {
+            'sent' => CampaignRecipient::STATUS_SENT,
+            'failed' => CampaignRecipient::STATUS_FAILED,
+            'bounced' => CampaignRecipient::STATUS_BOUNCED,
+            default => CampaignRecipient::STATUS_SKIPPED,
+        };
 
-            if ($error && $outcome !== 'sent') {
-                $campaign->update(['last_error' => substr($error, 0, 1000)]);
-            }
-
-            $campaign->refresh();
-            $campaign->refreshStatusFromCounters();
-        } catch (\Throwable $t) {
-            Log::warning('Tracker update failed: '.$t->getMessage());
-        }
+        DeliveryTracker::recordOutcome(
+            $this->campaignId ? (int) $this->campaignId : null,
+            $email,
+            $newStatus,
+            $error,
+            $proof
+        );
     }
 
     /**
@@ -424,8 +418,12 @@ class SendIndividualEmailJob implements ShouldQueue
                     ->first();
                 // Only count if not already tracked (avoids double count
                 // against the final-attempt paths in handle()).
-                if (! $existing || ! in_array($existing->status, [CampaignRecipient::STATUS_FAILED, CampaignRecipient::STATUS_SENT], true)) {
-                    $this->trackRecipient($recipient, 'failed', $exception->getMessage());
+                if (! $existing || ! in_array($existing->status, [CampaignRecipient::STATUS_FAILED, CampaignRecipient::STATUS_BOUNCED, CampaignRecipient::STATUS_SENT], true)) {
+                    $outcome = DeliveryTracker::isRecipientHardBounce($exception->getMessage()) ? 'bounced' : 'failed';
+                    if ($outcome === 'bounced') {
+                        DeliveryTracker::markContactBounced((string) $recipient);
+                    }
+                    $this->trackRecipient($recipient, $outcome, $exception->getMessage());
                 }
             }
         } catch (\Throwable $t) {

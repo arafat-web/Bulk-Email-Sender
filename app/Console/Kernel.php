@@ -36,6 +36,11 @@ class Kernel extends ConsoleKernel
         $schedule->command('queue:failed:purge --older-than=30')
             ->daily()
             ->withoutOverlapping(10);
+
+        // Scan configured IMAP mailboxes for async bounce reports (DSN).
+        $schedule->command('email:check-bounces')
+            ->everyFifteenMinutes()
+            ->withoutOverlapping(10);
     }
 
     /**

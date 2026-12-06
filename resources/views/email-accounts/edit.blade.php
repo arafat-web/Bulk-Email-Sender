@@ -90,6 +90,43 @@
                         </div>
                     </div>
 
+                    <hr style="border-color:#e2e8f0;margin:20px 0;">
+
+                    <h6 style="font-size:13px;font-weight:600;color:#0f172a;margin-bottom:4px;">IMAP Bounce Monitoring (Optional)</h6>
+                    <p style="font-size:12px;color:#64748b;margin-bottom:12px;">Configure if you want <code>email:check-bounces</code> to auto-detect bounced emails from this inbox.</p>
+
+                    <div class="row g-3">
+                        <div class="col-md-8">
+                            <label for="imap_host" class="form-label">IMAP Host</label>
+                            <input type="text" class="form-control @error('imap_host') is-invalid @enderror" id="imap_host" name="imap_host" value="{{ old('imap_host', $emailAccount->imap_host) }}" placeholder="imap.gmail.com or mail.yourdomain.com">
+                            @error('imap_host')<div class="invalid-feedback">{{ $message }}</div>@enderror
+                        </div>
+                        <div class="col-md-4">
+                            <label for="imap_port" class="form-label">IMAP Port</label>
+                            <input type="number" class="form-control @error('imap_port') is-invalid @enderror" id="imap_port" name="imap_port" value="{{ old('imap_port', $emailAccount->imap_port ?: 993) }}" min="1" max="65535">
+                            @error('imap_port')<div class="invalid-feedback">{{ $message }}</div>@enderror
+                        </div>
+                        <div class="col-md-4">
+                            <label for="imap_encryption" class="form-label">IMAP Encryption</label>
+                            <select class="form-select @error('imap_encryption') is-invalid @enderror" id="imap_encryption" name="imap_encryption">
+                                <option value="ssl" {{ old('imap_encryption', $emailAccount->imap_encryption ?: 'ssl') == 'ssl' ? 'selected' : '' }}>SSL (993)</option>
+                                <option value="tls" {{ old('imap_encryption', $emailAccount->imap_encryption) == 'tls' ? 'selected' : '' }}>STARTTLS (143)</option>
+                                <option value="none" {{ old('imap_encryption', $emailAccount->imap_encryption) == 'none' ? 'selected' : '' }}>None</option>
+                            </select>
+                            @error('imap_encryption')<div class="invalid-feedback">{{ $message }}</div>@enderror
+                        </div>
+                        <div class="col-md-4">
+                            <label for="imap_username" class="form-label">IMAP Username</label>
+                            <input type="text" class="form-control @error('imap_username') is-invalid @enderror" id="imap_username" name="imap_username" value="{{ old('imap_username', $emailAccount->imap_username) }}" placeholder="Defaults to SMTP username">
+                            @error('imap_username')<div class="invalid-feedback">{{ $message }}</div>@enderror
+                        </div>
+                        <div class="col-md-4">
+                            <label for="imap_password" class="form-label">IMAP Password</label>
+                            <input type="password" class="form-control @error('imap_password') is-invalid @enderror" id="imap_password" name="imap_password" placeholder="Leave blank to keep current">
+                            @error('imap_password')<div class="invalid-feedback">{{ $message }}</div>@enderror
+                        </div>
+                    </div>
+
                     <div class="d-flex justify-content-end gap-2 mt-4">
                         <a href="{{ route('email-accounts.index') }}" class="btn btn-outline-primary">Cancel</a>
                         <button type="submit" class="btn btn-primary">Update Account</button>

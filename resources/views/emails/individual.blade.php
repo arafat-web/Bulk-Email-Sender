@@ -69,5 +69,8 @@
             @endif
         </div>
     </div>
+    @if(!empty($trackingPixelUrl ?? null))
+        <img src="{{ $trackingPixelUrl }}" width="1" height="1" alt="" style="display:none;width:1px;height:1px;border:0;">
+    @endif
 </body>
 </html>

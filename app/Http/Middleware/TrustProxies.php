@@ -15,7 +15,7 @@ class TrustProxies extends Middleware
      */
     protected function proxies(): array|string|null
     {
-        return env('TRUSTED_PROXIES', '*');
+        return config('email_sender.trusted_proxies', '*');
     }
 
     /**

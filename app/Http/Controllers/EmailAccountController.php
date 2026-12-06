@@ -49,7 +49,19 @@ class EmailAccountController extends Controller
             'smtp_encryption' => 'required|in:tls,ssl,none',
             'from_name' => 'required|string|max:255',
             'notes' => 'nullable|string|max:1000',
+            'imap_host' => 'nullable|string|max:255',
+            'imap_port' => 'nullable|integer|min:1|max:65535',
+            'imap_encryption' => 'nullable|in:ssl,tls,none',
+            'imap_username' => 'nullable|string|max:255',
+            'imap_password' => 'nullable|string|min:1',
         ]);
+
+        if (empty($validated['imap_encryption'])) {
+            $validated['imap_encryption'] = 'ssl';
+        }
+        if (empty($validated['imap_password'])) {
+            unset($validated['imap_password']);
+        }
 
         $emailAccount = EmailAccount::create($validated);
 
@@ -85,7 +97,19 @@ class EmailAccountController extends Controller
             'smtp_encryption' => 'required|in:tls,ssl,none',
             'from_name' => 'required|string|max:255',
             'notes' => 'nullable|string|max:1000',
+            'imap_host' => 'nullable|string|max:255',
+            'imap_port' => 'nullable|integer|min:1|max:65535',
+            'imap_encryption' => 'nullable|in:ssl,tls,none',
+            'imap_username' => 'nullable|string|max:255',
+            'imap_password' => 'nullable|string|min:1',
         ]);
+
+        if (empty($validated['imap_encryption'])) {
+            $validated['imap_encryption'] = 'ssl';
+        }
+        if (empty($validated['imap_password'])) {
+            unset($validated['imap_password']);
+        }
 
         // Only update password if provided
         if (empty($validated['smtp_password'])) {
@@ -140,8 +164,11 @@ class EmailAccountController extends Controller
             Config::set('mail.mailers.smtp.username', $emailAccount->smtp_username);
             Config::set('mail.mailers.smtp.password', $emailAccount->smtp_password);
             Config::set('mail.mailers.smtp.encryption', $emailAccount->smtp_encryption === 'none' ? null : $emailAccount->smtp_encryption);
+            Config::set('mail.mailers.smtp.timeout', (int) config('email_sender.mail_timeout', 30));
             Config::set('mail.from.address', $emailAccount->email);
             Config::set('mail.from.name', $emailAccount->from_name);
+
+            app('mail.manager')->purge('smtp');
 
             // Send test email
             Mail::raw('This is a test email from your Bulk Email Sender application.', function ($message) use ($emailAccount) {

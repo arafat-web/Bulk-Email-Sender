@@ -26,6 +26,11 @@ class EmailAccount extends Model
         'last_used_at',
         'emails_sent',
         'notes',
+        'imap_host',
+        'imap_port',
+        'imap_encryption',
+        'imap_username',
+        'imap_password',
     ];
 
     protected $casts = [
@@ -33,6 +38,7 @@ class EmailAccount extends Model
         'is_active' => 'boolean',
         'last_used_at' => 'datetime',
         'emails_sent' => 'integer',
+        'imap_port' => 'integer',
     ];
 
     // Encrypt password when setting
@@ -43,6 +49,21 @@ class EmailAccount extends Model
 
     // Decrypt password when getting - handles legacy plaintext values gracefully
     public function getSmtpPasswordAttribute($value)
+    {
+        return $this->decryptCredential($value);
+    }
+
+    public function setImapPasswordAttribute($value)
+    {
+        $this->attributes['imap_password'] = empty($value) ? null : Crypt::encryptString($value);
+    }
+
+    public function getImapPasswordAttribute($value)
+    {
+        return $this->decryptCredential($value);
+    }
+
+    private function decryptCredential(?string $value): ?string
     {
         if (empty($value)) {
             return null;

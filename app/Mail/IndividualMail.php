@@ -21,14 +21,17 @@ class IndividualMail extends Mailable
 
     public $recipientEmail;
 
+    public ?string $trackingPixelUrl;
+
     /**
      * Create a new message instance.
      */
-    public function __construct($subject, $body, $recipientEmail = null)
+    public function __construct($subject, $body, $recipientEmail = null, ?string $trackingPixelUrl = null)
     {
         $this->emailSubject = $subject;
         $this->emailBody = $body;
         $this->recipientEmail = $recipientEmail;
+        $this->trackingPixelUrl = $trackingPixelUrl;
     }
 
     /**
@@ -50,6 +53,7 @@ class IndividualMail extends Mailable
             html: 'emails.individual',
             with: [
                 'unsubscribeUrl' => $this->unsubscribeUrl(),
+                'trackingPixelUrl' => $this->trackingPixelUrl,
             ],
         );
     }

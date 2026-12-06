@@ -3,9 +3,9 @@
 namespace App\Imports;
 
 use App\Models\EmailContact;
+use App\Services\EmailVerifier;
 use Exception;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\Validator;
 use Maatwebsite\Excel\Concerns\ToCollection;
 use Maatwebsite\Excel\Concerns\WithHeadingRow;
 
@@ -19,10 +19,13 @@ class ContactsImport implements ToCollection, WithHeadingRow
 
     private $skippedCount = 0;
 
-    public function __construct($userId, $tags = [])
+    private EmailVerifier $verifier;
+
+    public function __construct($userId, $tags = [], ?EmailVerifier $verifier = null)
     {
         $this->userId = $userId;
         $this->tags = $tags;
+        $this->verifier = $verifier ?? app(EmailVerifier::class);
     }
 
     public function collection(Collection $collection): void
@@ -45,12 +48,9 @@ class ContactsImport implements ToCollection, WithHeadingRow
                     continue;
                 }
 
-                // Validate email
-                $validator = Validator::make(['email' => $emailField], [
-                    'email' => 'required|email',
-                ]);
-
-                if ($validator->fails()) {
+                // Multi-layer validation (strict RFC syntax, disposable, DNS/MX cached per domain)
+                $verification = $this->verifier->verify($emailField, checkDns: true, checkSmtp: false);
+                if (! $verification['valid']) {
                     $this->skippedCount++;
 
                     continue;

@@ -29,8 +29,8 @@ class HomeController extends Controller
     public function index()
     {
         $total_time = OneTimeSender::count();
-        $campaign_sent = OneTimeSender::sum('total_email_address');
-        $individual_sent = EmailAccount::sum('emails_sent');
+        $campaign_sent = (int) OneTimeSender::where('type', 'instant')->sum('sent_count');
+        $individual_sent = (int) OneTimeSender::where('type', 'individual')->sum('sent_count');
         $total_sent = $campaign_sent + $individual_sent;
         $total_user = User::count();
         $total_email_accounts = EmailAccount::count();
