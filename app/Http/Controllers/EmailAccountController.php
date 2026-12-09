@@ -49,6 +49,18 @@ class EmailAccountController extends Controller
             'smtp_encryption' => 'required|in:tls,ssl,none',
             'from_name' => 'required|string|max:255',
             'notes' => 'nullable|string|max:1000',
+            'daily_limit' => 'nullable|integer|min:1|max:10000',
+            'min_delay_seconds' => 'nullable|integer|min:0|max:3600',
+            'max_delay_seconds' => ['nullable', 'integer', 'min:0', 'max:3600', function ($attr, $val, $fail) use ($request) {
+                if ($val !== null && $request->filled('min_delay_seconds') && (int) $val < (int) $request->input('min_delay_seconds')) {
+                    $fail('The max delay must be greater than or equal to the min delay.');
+                }
+            }],
+            'warmup_enabled' => 'nullable|boolean',
+            'warmup_start_limit' => 'nullable|integer|min:1|max:500',
+            'warmup_daily_increment' => 'nullable|integer|min:0|max:200',
+            'warmup_max_limit' => 'nullable|integer|min:1|max:5000',
+            'warmup_reply_rate' => 'nullable|integer|min:0|max:100',
             'imap_host' => 'nullable|string|max:255',
             'imap_port' => 'nullable|integer|min:1|max:65535',
             'imap_encryption' => 'nullable|in:ssl,tls,none',
@@ -62,6 +74,14 @@ class EmailAccountController extends Controller
         if (empty($validated['imap_password'])) {
             unset($validated['imap_password']);
         }
+        $validated['warmup_enabled'] = $request->boolean('warmup_enabled');
+        if ($validated['warmup_enabled']) {
+            $validated['warmup_started_at'] = now()->toDateString();
+        }
+        $validated['warmup_start_limit'] = $validated['warmup_start_limit'] ?? 5;
+        $validated['warmup_daily_increment'] = $validated['warmup_daily_increment'] ?? 5;
+        $validated['warmup_max_limit'] = max($validated['warmup_start_limit'], $validated['warmup_max_limit'] ?? 50);
+        $validated['warmup_reply_rate'] = $validated['warmup_reply_rate'] ?? 30;
 
         $emailAccount = EmailAccount::create($validated);
 
@@ -97,6 +117,18 @@ class EmailAccountController extends Controller
             'smtp_encryption' => 'required|in:tls,ssl,none',
             'from_name' => 'required|string|max:255',
             'notes' => 'nullable|string|max:1000',
+            'daily_limit' => 'nullable|integer|min:1|max:10000',
+            'min_delay_seconds' => 'nullable|integer|min:0|max:3600',
+            'max_delay_seconds' => ['nullable', 'integer', 'min:0', 'max:3600', function ($attr, $val, $fail) use ($request) {
+                if ($val !== null && $request->filled('min_delay_seconds') && (int) $val < (int) $request->input('min_delay_seconds')) {
+                    $fail('The max delay must be greater than or equal to the min delay.');
+                }
+            }],
+            'warmup_enabled' => 'nullable|boolean',
+            'warmup_start_limit' => 'nullable|integer|min:1|max:500',
+            'warmup_daily_increment' => 'nullable|integer|min:0|max:200',
+            'warmup_max_limit' => 'nullable|integer|min:1|max:5000',
+            'warmup_reply_rate' => 'nullable|integer|min:0|max:100',
             'imap_host' => 'nullable|string|max:255',
             'imap_port' => 'nullable|integer|min:1|max:65535',
             'imap_encryption' => 'nullable|in:ssl,tls,none',
@@ -109,6 +141,23 @@ class EmailAccountController extends Controller
         }
         if (empty($validated['imap_password'])) {
             unset($validated['imap_password']);
+        }
+        if ($request->has('warmup_enabled') || $request->has('warmup_start_limit')) {
+            $validated['warmup_enabled'] = $request->boolean('warmup_enabled');
+            if ($validated['warmup_enabled'] && ! $emailAccount->warmup_started_at) {
+                $validated['warmup_started_at'] = now()->toDateString();
+            }
+            if (isset($validated['warmup_start_limit'], $validated['warmup_max_limit'])) {
+                $validated['warmup_max_limit'] = max($validated['warmup_start_limit'], $validated['warmup_max_limit']);
+            }
+        } else {
+            unset(
+                $validated['warmup_enabled'],
+                $validated['warmup_start_limit'],
+                $validated['warmup_daily_increment'],
+                $validated['warmup_max_limit'],
+                $validated['warmup_reply_rate']
+            );
         }
 
         // Only update password if provided

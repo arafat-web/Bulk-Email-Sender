@@ -5,8 +5,10 @@ namespace App\Http\Controllers;
 use App\Models\ContactTag;
 use App\Models\EmailAccount;
 use App\Models\EmailContact;
+use App\Models\InboxMessage;
 use App\Models\OneTimeSender;
 use App\Models\User;
+use App\Models\WarmupLog;
 use Illuminate\Contracts\Support\Renderable;
 
 class HomeController extends Controller
@@ -57,6 +59,30 @@ class HomeController extends Controller
             ->whereDate('last_emailed_at', today())
             ->count();
 
+        // Deliverability, Warmup, Throttling & Unibox statistics
+        $activeAccounts = EmailAccount::active()->get();
+        $active_inboxes = $activeAccounts->count();
+        $imap_connected_inboxes = $activeAccounts->filter(fn (EmailAccount $a) => $a->hasImapConfigured())->count();
+        $warming_inboxes = $activeAccounts->where('warmup_enabled', true)->count();
+        $randomized_inboxes = $activeAccounts->filter(fn (EmailAccount $a) => $a->effectiveDelayRange() !== null)->count();
+
+        $quota_sent_today = $activeAccounts->sum(fn (EmailAccount $a) => $a->sentTodayCount());
+        $cappedAccounts = $activeAccounts->filter(fn (EmailAccount $a) => $a->effectiveDailyLimit() !== null);
+        $quota_daily_cap = $cappedAccounts->isNotEmpty()
+            ? $cappedAccounts->sum(fn (EmailAccount $a) => (int) $a->effectiveDailyLimit())
+            : null;
+        $quota_used_pct = ($quota_daily_cap && $quota_daily_cap > 0)
+            ? (int) min(100, round(($quota_sent_today / $quota_daily_cap) * 100))
+            : 0;
+
+        $warmup_sent_today = WarmupLog::whereDate('created_at', today())
+            ->whereIn('status', ['queued', 'sent', 'replied'])
+            ->count();
+        $warmup_replied_total = WarmupLog::where('status', 'replied')->count();
+
+        $unibox_unread = InboxMessage::visibleInUnibox()->inbound()->unread()->count();
+        $unibox_total = InboxMessage::visibleInUnibox()->inbound()->where('is_archived', false)->count();
+
         return view('home', compact(
             'total_time',
             'total_sent',
@@ -70,7 +96,18 @@ class HomeController extends Controller
             'active_contacts',
             'total_tags',
             'recent_contacts',
-            'emails_sent_today'
+            'emails_sent_today',
+            'active_inboxes',
+            'imap_connected_inboxes',
+            'warming_inboxes',
+            'randomized_inboxes',
+            'quota_sent_today',
+            'quota_daily_cap',
+            'quota_used_pct',
+            'warmup_sent_today',
+            'warmup_replied_total',
+            'unibox_unread',
+            'unibox_total'
         ));
     }
 

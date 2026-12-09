@@ -58,6 +58,92 @@
     </div>
 </div>
 
+<!-- Deliverability, Warmup & Unibox stats -->
+<div class="row g-3 mb-4">
+    <div class="col-6 col-lg-3 d-flex">
+        <a href="{{ route('unibox.index') }}" class="text-decoration-none flex-fill d-flex">
+            <div class="card flex-fill dash-stat-link">
+                <div class="card-body d-flex flex-column" style="padding:16px 20px;">
+                    <div class="d-flex justify-content-between align-items-center mb-1">
+                        <span style="font-size:12px;color:#64748b;font-weight:500;">Unibox Unread</span>
+                        <i class="bi bi-inboxes" style="color:#64748b;font-size:14px;"></i>
+                    </div>
+                    <div style="font-size:24px;font-weight:600;color:#0f172a;">
+                        {{ number_format($unibox_unread ?? 0) }}
+                        @if(($unibox_unread ?? 0) > 0)
+                            <span class="badge bg-primary align-middle ms-1" style="font-size:10px;">New</span>
+                        @endif
+                    </div>
+                    <div style="font-size:11px;color:#94a3b8;margin-top:auto;padding-top:4px;">
+                        {{ number_format($unibox_total ?? 0) }} replies &middot; {{ $imap_connected_inboxes ?? 0 }} IMAP active
+                    </div>
+                </div>
+            </div>
+        </a>
+    </div>
+    <div class="col-6 col-lg-3 d-flex">
+        <a href="{{ route('warmup.index') }}" class="text-decoration-none flex-fill d-flex">
+            <div class="card flex-fill dash-stat-link">
+                <div class="card-body d-flex flex-column" style="padding:16px 20px;">
+                    <div class="d-flex justify-content-between align-items-center mb-1">
+                        <span style="font-size:12px;color:#64748b;font-weight:500;">Warming Inboxes</span>
+                        <i class="bi bi-fire" style="color:#d97706;font-size:14px;"></i>
+                    </div>
+                    <div style="font-size:24px;font-weight:600;color:#0f172a;">
+                        {{ $warming_inboxes ?? 0 }} <span style="font-size:13px;font-weight:400;color:#94a3b8;">/ {{ $active_inboxes ?? 0 }}</span>
+                    </div>
+                    <div style="font-size:11px;color:#94a3b8;margin-top:auto;padding-top:4px;">
+                        {{ number_format($warmup_sent_today ?? 0) }} today &middot; {{ number_format($warmup_replied_total ?? 0) }} auto-replied
+                    </div>
+                </div>
+            </div>
+        </a>
+    </div>
+    <div class="col-6 col-lg-3 d-flex">
+        <a href="{{ route('email-accounts.index') }}" class="text-decoration-none flex-fill d-flex">
+            <div class="card flex-fill dash-stat-link">
+                <div class="card-body d-flex flex-column" style="padding:16px 20px;">
+                    <div class="d-flex justify-content-between align-items-center mb-1">
+                        <span style="font-size:12px;color:#64748b;font-weight:500;">Daily Send Quota</span>
+                        <i class="bi bi-speedometer2" style="color:#64748b;font-size:14px;"></i>
+                    </div>
+                    <div style="font-size:24px;font-weight:600;color:#0f172a;">
+                        {{ number_format($quota_sent_today ?? 0) }}
+                        <span style="font-size:13px;font-weight:400;color:#94a3b8;">/ {{ $quota_daily_cap ? number_format($quota_daily_cap) : 'Unlimited' }}</span>
+                    </div>
+                    @if(!empty($quota_daily_cap))
+                        <div class="progress mt-2" style="height:5px;">
+                            <div class="progress-bar bg-dark" style="width:{{ $quota_used_pct ?? 0 }}%"></div>
+                        </div>
+                    @else
+                        <div style="font-size:11px;color:#94a3b8;margin-top:auto;padding-top:4px;">
+                            Across {{ $active_inboxes ?? 0 }} active inbox(es)
+                        </div>
+                    @endif
+                </div>
+            </div>
+        </a>
+    </div>
+    <div class="col-6 col-lg-3 d-flex">
+        <a href="{{ route('warmup.index') }}" class="text-decoration-none flex-fill d-flex">
+            <div class="card flex-fill dash-stat-link">
+                <div class="card-body d-flex flex-column" style="padding:16px 20px;">
+                    <div class="d-flex justify-content-between align-items-center mb-1">
+                        <span style="font-size:12px;color:#64748b;font-weight:500;">Random Throttling</span>
+                        <i class="bi bi-shuffle" style="color:#64748b;font-size:14px;"></i>
+                    </div>
+                    <div style="font-size:24px;font-weight:600;color:#0f172a;">
+                        {{ $randomized_inboxes ?? 0 }} <span style="font-size:13px;font-weight:400;color:#94a3b8;">/ {{ $active_inboxes ?? 0 }}</span>
+                    </div>
+                    <div style="font-size:11px;color:#94a3b8;margin-top:auto;padding-top:4px;">
+                        Inboxes with randomized delay
+                    </div>
+                </div>
+            </div>
+        </a>
+    </div>
+</div>
+
 <!-- Contacts stats -->
 <div class="row g-3 mb-4">
     <div class="col-lg-3 col-md-6">
@@ -152,23 +238,39 @@ $(document).ready(function(){
             </div>
             <div class="card-body">
                 <div class="row g-2">
-                    <div class="col-6 col-md-4">
+                    <div class="col-6 col-md-3">
                         <a href="{{ route('instant.campaign.create') }}" class="text-decoration-none">
                             <div class="qa-tile">
                                 <div style="font-size:13px;font-weight:600;color:#0f172a;">Start Campaign</div>
-                                <div style="font-size:12px;color:#94a3b8;margin-top:2px;">Send bulk emails</div>
+                                <div style="font-size:12px;color:#94a3b8;margin-top:2px;">Bulk &amp; inbox rotation</div>
                             </div>
                         </a>
                     </div>
-                    <div class="col-6 col-md-4">
+                    <div class="col-6 col-md-3">
                         <a href="{{ route('individual-emails.create') }}" class="text-decoration-none">
                             <div class="qa-tile">
                                 <div style="font-size:13px;font-weight:600;color:#0f172a;">Individual Email</div>
-                                <div style="font-size:12px;color:#94a3b8;margin-top:2px;">Personalized messages</div>
+                                <div style="font-size:12px;color:#94a3b8;margin-top:2px;">Personalized sends</div>
                             </div>
                         </a>
                     </div>
-                    <div class="col-6 col-md-4">
+                    <div class="col-6 col-md-3">
+                        <a href="{{ route('unibox.index') }}" class="text-decoration-none">
+                            <div class="qa-tile">
+                                <div style="font-size:13px;font-weight:600;color:#0f172a;">Unibox</div>
+                                <div style="font-size:12px;color:#94a3b8;margin-top:2px;">Unified inbox replies</div>
+                            </div>
+                        </a>
+                    </div>
+                    <div class="col-6 col-md-3">
+                        <a href="{{ route('warmup.index') }}" class="text-decoration-none">
+                            <div class="qa-tile">
+                                <div style="font-size:13px;font-weight:600;color:#0f172a;">Email Warmup</div>
+                                <div style="font-size:12px;color:#94a3b8;margin-top:2px;">Ramp-up &amp; throttling</div>
+                            </div>
+                        </a>
+                    </div>
+                    <div class="col-6 col-md-3">
                         <a href="{{ route('email-templates.index') }}" class="text-decoration-none">
                             <div class="qa-tile">
                                 <div style="font-size:13px;font-weight:600;color:#0f172a;">Templates</div>
@@ -176,15 +278,15 @@ $(document).ready(function(){
                             </div>
                         </a>
                     </div>
-                    <div class="col-6 col-md-4">
+                    <div class="col-6 col-md-3">
                         <a href="{{ route('email-accounts.index') }}" class="text-decoration-none">
                             <div class="qa-tile">
                                 <div style="font-size:13px;font-weight:600;color:#0f172a;">Email Accounts</div>
-                                <div style="font-size:12px;color:#94a3b8;margin-top:2px;">SMTP settings</div>
+                                <div style="font-size:12px;color:#94a3b8;margin-top:2px;">SMTP, IMAP &amp; limits</div>
                             </div>
                         </a>
                     </div>
-                    <div class="col-6 col-md-4">
+                    <div class="col-6 col-md-3">
                         <a href="{{ route('contacts.index') }}" class="text-decoration-none">
                             <div class="qa-tile">
                                 <div style="font-size:13px;font-weight:600;color:#0f172a;">Contacts</div>
@@ -192,7 +294,7 @@ $(document).ready(function(){
                             </div>
                         </a>
                     </div>
-                    <div class="col-6 col-md-4">
+                    <div class="col-6 col-md-3">
                         <a href="{{ route('tags.index') }}" class="text-decoration-none">
                             <div class="qa-tile">
                                 <div style="font-size:13px;font-weight:600;color:#0f172a;">Tags</div>
@@ -293,6 +395,14 @@ $(document).ready(function(){
 
 @push('styles')
 <style>
+.dash-stat-link {
+    transition: border-color 0.18s, box-shadow 0.18s, transform 0.18s;
+}
+.dash-stat-link:hover {
+    border-color: #0f172a;
+    box-shadow: 0 4px 12px rgba(15, 23, 42, 0.07);
+    transform: translateY(-2px);
+}
 .qa-tile {
     padding: 16px;
     border: 1px solid #e2e8f0;

@@ -11,6 +11,7 @@ use App\Models\OneTimeSender;
 use App\Services\DeliveryTracker;
 use App\Services\EmailTrackingInjector;
 use App\Services\EmailVerifier;
+use App\Services\SendingThrottleService;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -36,9 +37,9 @@ class SendIndividualEmailJob implements ShouldQueue
     protected $campaignId;
 
     // Retry / throttle settings (parity with SendEmailJob).
-    // Without these the worker-level --tries applies and every
-    // transient SMTP 550 blasts through retries -> MaxAttemptsExceeded.
-    public $tries = 3;
+    // Higher tries + maxExceptions=3 lets daily-cap / rate-limit releases succeed
+    // without blowing MaxAttemptsExceeded while real SMTP failures still stop at 3.
+    public $tries = 10;
 
     public $maxExceptions = 3;
 
@@ -77,7 +78,7 @@ class SendIndividualEmailJob implements ShouldQueue
      */
     public function retryUntil(): \DateTime
     {
-        return now()->addHours(48)->toDateTime();
+        return now()->addDays(7)->toDateTime();
     }
 
     /**
@@ -99,6 +100,20 @@ class SendIndividualEmailJob implements ShouldQueue
     public function handle(): void
     {
         try {
+            $throttle = app(SendingThrottleService::class);
+            if (! $throttle->hasRemainingDailyQuota($this->emailAccount)) {
+                if ($this->job && config('queue.default') !== 'sync') {
+                    $this->release($throttle->secondsUntilNextDailyWindow());
+
+                    return;
+                }
+                foreach ((array) $this->recipients as $recipient) {
+                    $this->trackRecipient((string) $recipient, 'skipped', 'Daily sending limit reached for '.$this->emailAccount->email);
+                }
+
+                return;
+            }
+
             // Configure mail settings dynamically
             config([
                 'mail.mailers.smtp.host' => $this->emailAccount->smtp_host,
@@ -178,11 +193,10 @@ class SendIndividualEmailJob implements ShouldQueue
                     usleep(500000);
                 }
                 $this->updateContactsLastEmailed($recipients);
-                // Increment by actual number of emails sent
+                // Increment by actual number of emails sent (total + daily counter)
                 if ($sentCount > 0) {
-                    $this->emailAccount->increment('emails_sent', $sentCount);
+                    $throttle->recordSent($this->emailAccount, $sentCount);
                 }
-                $this->emailAccount->update(['last_used_at' => now()]);
                 // Partial-batch handling: only transient failures reach here.
                 if ($failedTransient > 0) {
                     if ($this->isFinalAttempt()) {
@@ -238,8 +252,7 @@ class SendIndividualEmailJob implements ShouldQueue
                 }
                 $this->trackRecipient($recipient, 'sent', null, $proof);
                 $this->updateContactsLastEmailed([$recipient]);
-                $this->emailAccount->increment('emails_sent');
-                $this->emailAccount->update(['last_used_at' => now()]);
+                $throttle->recordSent($this->emailAccount, 1);
             }
 
         } catch (\Exception $e) {

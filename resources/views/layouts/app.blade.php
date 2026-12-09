@@ -194,6 +194,8 @@
         .main-content {
             margin-left: var(--sidebar-width);
             min-height: 100vh;
+            min-width: 0;
+            width: calc(100% - var(--sidebar-width));
             background: var(--light);
         }
 
@@ -369,7 +371,24 @@
             font-size: 13px;
             padding: 8px 12px;
             font-family: inherit;
-            transition: border-color 0.15s;
+            transition: border-color 0.15s, box-shadow 0.15s;
+        }
+
+        .form-select {
+            -webkit-appearance: none;
+            -moz-appearance: none;
+            appearance: none;
+            padding: 8px 2.25rem 8px 12px;
+            line-height: 1.5;
+            white-space: nowrap;
+            background-position: right 0.75rem center;
+            background-size: 14px 10px;
+            cursor: pointer;
+        }
+
+        .form-select-sm {
+            padding: 6px 2rem 6px 10px;
+            font-size: 12.5px;
         }
 
         .form-control:focus, .form-select:focus {
@@ -440,7 +459,7 @@
 
             .sidebar.show { transform: translateX(0); }
 
-            .main-content { margin-left: 0; }
+            .main-content { margin-left: 0; width: 100%; }
 
             .page-content { padding: 16px; }
 
@@ -497,6 +516,21 @@
                                 @if(!empty($trackerBadgeFailed))
                                     <span class="badge bg-danger {{ !empty($trackerBadgeActive) ? '' : 'ms-auto' }}">{{ $trackerBadgeFailed }}</span>
                                 @endif
+                            </a>
+                        </li>
+                        <li class="nav-item">
+                            <a class="nav-link {{ request()->routeIs('unibox.*') ? 'active' : '' }}" href="{{ route('unibox.index') }}">
+                                <i class="bi bi-inboxes"></i>
+                                <span>Unibox</span>
+                                @if(!empty($uniboxUnreadCount))
+                                    <span class="badge bg-primary ms-auto">{{ $uniboxUnreadCount }}</span>
+                                @endif
+                            </a>
+                        </li>
+                        <li class="nav-item">
+                            <a class="nav-link {{ request()->routeIs('warmup.*') ? 'active' : '' }}" href="{{ route('warmup.index') }}">
+                                <i class="bi bi-fire"></i>
+                                <span>Email Warmup</span>
                             </a>
                         </li>
                         <li class="nav-item">

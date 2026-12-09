@@ -76,6 +76,9 @@ class DashboardAndSeederTest extends TestCase
         $response->assertViewHas('campaign_sent', 10);
         $response->assertViewHas('individual_sent', 5);
         $response->assertViewHas('total_sent', 15);
+        $response->assertViewHas('unibox_unread', 0);
+        $response->assertViewHas('warming_inboxes', 0);
+        $response->assertViewHas('active_inboxes', 1);
     }
 
     public function test_unsubscribe_requires_valid_signature(): void

@@ -99,6 +99,31 @@
                         @enderror
                     </div>
 
+                    <div class="p-3 mb-3 rounded border" style="background:#f8fafc;">
+                        <div class="fw-semibold mb-2" style="font-size:13px;color:#0f172a;">
+                            <i class="bi bi-sliders me-1"></i>Delivery &amp; Throttling Options (Optional)
+                        </div>
+                        <div class="row g-3 align-items-end">
+                            <div class="col-12 col-md-6">
+                                <div class="form-check form-switch">
+                                    <input class="form-check-input" type="checkbox" id="rotate_inboxes" name="rotate_inboxes" value="1" {{ old('rotate_inboxes') ? 'checked' : '' }}>
+                                    <label class="form-check-label" for="rotate_inboxes" style="font-size:13px;">
+                                        Rotate across all active inboxes ({{ isset($emailAccounts) ? $emailAccounts->count() : 1 }} connected)
+                                    </label>
+                                </div>
+                                <div style="font-size:11px;color:#64748b;margin-top:2px;">Spreads sends round-robin across inboxes while respecting each inbox’s daily/warmup cap.</div>
+                            </div>
+                            <div class="col-6 col-md-3">
+                                <label for="min_delay_seconds" class="form-label mb-1" style="font-size:12px;">Random Delay Min (s)</label>
+                                <input type="number" class="form-control form-control-sm" id="min_delay_seconds" name="min_delay_seconds" value="{{ old('min_delay_seconds') }}" min="0" max="3600" placeholder="e.g. 60">
+                            </div>
+                            <div class="col-6 col-md-3">
+                                <label for="max_delay_seconds" class="form-label mb-1" style="font-size:12px;">Random Delay Max (s)</label>
+                                <input type="number" class="form-control form-control-sm" id="max_delay_seconds" name="max_delay_seconds" value="{{ old('max_delay_seconds') }}" min="0" max="3600" placeholder="e.g. 180">
+                            </div>
+                        </div>
+                    </div>
+
                     <div class="d-flex justify-content-end gap-2">
                         <button type="reset" class="btn btn-outline-primary" id="resetForm">Reset</button>
                         <button type="submit" class="btn btn-primary" id="submitBtn">

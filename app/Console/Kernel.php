@@ -41,6 +41,16 @@ class Kernel extends ConsoleKernel
         $schedule->command('email:check-bounces')
             ->everyFifteenMinutes()
             ->withoutOverlapping(10);
+
+        // Sync incoming replies across all connected IMAP inboxes into Unibox.
+        $schedule->command('email:sync-inbox')
+            ->everyFiveMinutes()
+            ->withoutOverlapping(10);
+
+        // Run automated peer-to-peer warmup exchanges for fresh inboxes.
+        $schedule->command('email:run-warmup')
+            ->hourly()
+            ->withoutOverlapping(30);
     }
 
     /**

@@ -11,6 +11,7 @@ use App\Models\OneTimeSender;
 use App\Services\DeliveryTracker;
 use App\Services\EmailTrackingInjector;
 use App\Services\EmailVerifier;
+use App\Services\SendingThrottleService;
 use Exception;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -33,13 +34,21 @@ class SendEmailJob implements ShouldQueue
     protected $recipientData;
 
     // Job retry settings
-    public $tries = 3;
+    public $tries = 10;
 
     public $maxExceptions = 3;
 
     public $backoff = [60, 300, 900]; // 1 min, 5 min, 15 min
 
     public $timeout = 120; // 2 minutes timeout
+
+    /**
+     * Long window (7 days) so multi-day daily-cap campaigns drain without expiring.
+     */
+    public function retryUntil(): \DateTime
+    {
+        return now()->addDays(7)->toDateTime();
+    }
 
     /**
      * Same `smtp-account` limiter as SendIndividualEmailJob: 6/min per
@@ -107,6 +116,23 @@ class SendEmailJob implements ShouldQueue
                 throw new Exception('No active email account available for sending emails.');
             }
 
+            // Enforce per-inbox daily sending cap (including active warmup ramp-up cap)
+            $throttle = app(SendingThrottleService::class);
+            if (! $throttle->hasRemainingDailyQuota($emailAccount)) {
+                if ($this->job && config('queue.default') !== 'sync') {
+                    $this->release($throttle->secondsUntilNextDailyWindow());
+
+                    return;
+                }
+                Log::info('Daily sending cap reached for account; skipping in sync mode', [
+                    'account_id' => $emailAccount->id,
+                    'email' => $this->email,
+                ]);
+                $this->updateCampaignStats('skipped', 'Daily sending limit reached for '.$emailAccount->email);
+
+                return;
+            }
+
             // Configure mail settings dynamically for this job
             // Note: smtp_password is already decrypted by the model accessor
             Config::set('mail.mailers.smtp.host', $emailAccount->smtp_host);
@@ -143,9 +169,8 @@ class SendEmailJob implements ShouldQueue
             EmailContact::where('email', $this->email)
                 ->update(['last_emailed_at' => now()]);
 
-            // Increment emails_sent counter
-            $emailAccount->increment('emails_sent');
-            $emailAccount->update(['last_used_at' => now()]);
+            // Increment emails_sent + sent_today counters atomically
+            $throttle->recordSent($emailAccount, 1);
 
             // Track sent in campaign
             $this->updateCampaignStats('sent', null, $proof);
@@ -316,15 +341,5 @@ class SendEmailJob implements ShouldQueue
             $error,
             $proof
         );
-    }
-
-    /**
-     * Long window so back-of-queue jobs survive the drain.
-     * 10k recipients at 360/hr ≈ 28h queue time — 30 min expired jobs
-     * still waiting behind the rate limiter.
-     */
-    public function retryUntil()
-    {
-        return now()->addHours(48)->toDateTime();
     }
 }

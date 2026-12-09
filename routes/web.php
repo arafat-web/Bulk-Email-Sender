@@ -11,7 +11,9 @@ use App\Http\Controllers\HomeController;
 use App\Http\Controllers\IndividualEmailController;
 use App\Http\Controllers\InstantCampaignController;
 use App\Http\Controllers\ProfileController;
+use App\Http\Controllers\UniboxController;
 use App\Http\Controllers\UnsubscribeController;
+use App\Http\Controllers\WarmupController;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Route;
 
@@ -92,6 +94,21 @@ Route::middleware('auth')->group(function () {
 
     // Contact Tag Management Routes
     Route::resource('tags', ContactTagController::class)->except(['show']);
+
+    // Unibox (Unified Inbox for replies across all connected IMAP accounts)
+    Route::get('/unibox', [UniboxController::class, 'index'])->name('unibox.index');
+    Route::post('/unibox/sync', [UniboxController::class, 'sync'])->name('unibox.sync');
+    Route::post('/unibox/{message}/reply', [UniboxController::class, 'reply'])->name('unibox.reply');
+    Route::post('/unibox/{message}/toggle-read', [UniboxController::class, 'toggleRead'])->name('unibox.toggle-read');
+    Route::post('/unibox/{message}/toggle-star', [UniboxController::class, 'toggleStar'])->name('unibox.toggle-star');
+    Route::post('/unibox/{message}/toggle-archive', [UniboxController::class, 'toggleArchive'])->name('unibox.toggle-archive');
+    Route::delete('/unibox/{message}', [UniboxController::class, 'destroy'])->name('unibox.destroy');
+
+    // Automated Email Warmup & Per-Inbox Throttle Dashboard
+    Route::get('/warmup', [WarmupController::class, 'index'])->name('warmup.index');
+    Route::post('/warmup/run', [WarmupController::class, 'runNow'])->name('warmup.run');
+    Route::post('/warmup/{emailAccount}/toggle', [WarmupController::class, 'toggle'])->name('warmup.toggle');
+    Route::put('/warmup/{emailAccount}/settings', [WarmupController::class, 'updateSettings'])->name('warmup.settings');
 });
 
 // Public unsubscribe routes (NO auth — recipients click from their inbox).

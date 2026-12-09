@@ -7,6 +7,7 @@ use App\Models\ContactTag;
 use App\Models\EmailAccount;
 use App\Models\EmailContact;
 use App\Models\EmailTemplate;
+use App\Services\SendingThrottleService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Validator;
 
@@ -130,16 +131,17 @@ class IndividualEmailController extends Controller
             }
 
             // One job per recipient so the `smtp-account` rate limiter governs
-            // every email. A single bulk job with N recipients would bypass the
-            // limiter (it counts jobs, not emails). Staggered delays spread the
-            // load upfront so middleware releases rarely fire — releases increment
-            // attempts, and without staggering back-of-queue jobs would hit
-            // MaxAttemptsExceeded before ever sending.
-            $perMinute = max(1, (int) config('email_sender.rate_per_minute', 6));
-            $interval = (int) ceil(60 / $perMinute); // e.g. 6/min => 1 email / 10s
+            // every email. Uses randomized staggered delays (e.g. 60-180s) when
+            // configured on the account or globally, falling back to rate_per_minute.
+            $throttle = app(SendingThrottleService::class);
+            $overrideMin = $request->filled('min_delay_seconds') ? (int) $request->input('min_delay_seconds') : null;
+            $overrideMax = $request->filled('max_delay_seconds') ? (int) $request->input('max_delay_seconds') : null;
+            $schedule = $throttle->buildDispatchSchedule(collect([$emailAccount]), count($validEmails), $overrideMin, $overrideMax);
+
             foreach ($validEmails as $i => $email) {
-                SendIndividualEmailJob::dispatch($emailAccount, $email, $subject, $body, false, $tracker->id)
-                    ->delay(now()->addSeconds($i * $interval));
+                $slot = $schedule[$i];
+                SendIndividualEmailJob::dispatch($slot['account'], $email, $subject, $body, false, $tracker->id)
+                    ->delay($slot['delay_at']);
             }
 
             $response = [

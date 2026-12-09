@@ -92,8 +92,54 @@
 
                     <hr style="border-color:#e2e8f0;margin:20px 0;">
 
-                    <h6 style="font-size:13px;font-weight:600;color:#0f172a;margin-bottom:4px;">IMAP Bounce Monitoring (Optional)</h6>
-                    <p style="font-size:12px;color:#64748b;margin-bottom:12px;">Configure if you want <code>email:check-bounces</code> to auto-detect bounced emails from this inbox.</p>
+                    <h6 style="font-size:13px;font-weight:600;color:#0f172a;margin-bottom:4px;">Sending Limits, Randomized Throttle &amp; Warmup</h6>
+                    <p style="font-size:12px;color:#64748b;margin-bottom:12px;">Protect inbox reputation with daily caps, random send delays (e.g., 60–180s), and automated warmup.</p>
+
+                    <div class="row g-3">
+                        <div class="col-md-4">
+                            <label for="daily_limit" class="form-label">Daily Sending Limit</label>
+                            <input type="number" class="form-control @error('daily_limit') is-invalid @enderror" id="daily_limit" name="daily_limit" value="{{ old('daily_limit', $emailAccount->daily_limit) }}" min="1" max="10000" placeholder="e.g. 50 (blank = unlimited)">
+                            @error('daily_limit')<div class="invalid-feedback">{{ $message }}</div>@enderror
+                        </div>
+                        <div class="col-md-4">
+                            <label for="min_delay_seconds" class="form-label">Random Delay Min (sec)</label>
+                            <input type="number" class="form-control @error('min_delay_seconds') is-invalid @enderror" id="min_delay_seconds" name="min_delay_seconds" value="{{ old('min_delay_seconds', $emailAccount->min_delay_seconds) }}" min="0" max="3600" placeholder="e.g. 60">
+                            @error('min_delay_seconds')<div class="invalid-feedback">{{ $message }}</div>@enderror
+                        </div>
+                        <div class="col-md-4">
+                            <label for="max_delay_seconds" class="form-label">Random Delay Max (sec)</label>
+                            <input type="number" class="form-control @error('max_delay_seconds') is-invalid @enderror" id="max_delay_seconds" name="max_delay_seconds" value="{{ old('max_delay_seconds', $emailAccount->max_delay_seconds) }}" min="0" max="3600" placeholder="e.g. 180">
+                            @error('max_delay_seconds')<div class="invalid-feedback">{{ $message }}</div>@enderror
+                        </div>
+                        <div class="col-12">
+                            <input type="hidden" name="warmup_enabled" value="0">
+                            <div class="form-check form-switch">
+                                <input class="form-check-input" type="checkbox" id="warmup_enabled" name="warmup_enabled" value="1" {{ old('warmup_enabled', $emailAccount->warmup_enabled) ? 'checked' : '' }}>
+                                <label class="form-check-label fw-medium" for="warmup_enabled">Enable Automated Email Warmup (daily ramp-up + peer exchanges)</label>
+                            </div>
+                        </div>
+                        <div class="col-md-3">
+                            <label for="warmup_start_limit" class="form-label">Day 1 Limit</label>
+                            <input type="number" class="form-control" id="warmup_start_limit" name="warmup_start_limit" value="{{ old('warmup_start_limit', $emailAccount->warmup_start_limit ?? 5) }}" min="1" max="500">
+                        </div>
+                        <div class="col-md-3">
+                            <label for="warmup_daily_increment" class="form-label">Daily +Increment</label>
+                            <input type="number" class="form-control" id="warmup_daily_increment" name="warmup_daily_increment" value="{{ old('warmup_daily_increment', $emailAccount->warmup_daily_increment ?? 5) }}" min="0" max="200">
+                        </div>
+                        <div class="col-md-3">
+                            <label for="warmup_max_limit" class="form-label">Warmup Max/Day</label>
+                            <input type="number" class="form-control" id="warmup_max_limit" name="warmup_max_limit" value="{{ old('warmup_max_limit', $emailAccount->warmup_max_limit ?? 50) }}" min="1" max="5000">
+                        </div>
+                        <div class="col-md-3">
+                            <label for="warmup_reply_rate" class="form-label">Reply Rate (%)</label>
+                            <input type="number" class="form-control" id="warmup_reply_rate" name="warmup_reply_rate" value="{{ old('warmup_reply_rate', $emailAccount->warmup_reply_rate ?? 30) }}" min="0" max="100">
+                        </div>
+                    </div>
+
+                    <hr style="border-color:#e2e8f0;margin:20px 0;">
+
+                    <h6 style="font-size:13px;font-weight:600;color:#0f172a;margin-bottom:4px;">IMAP Settings — Unibox, Warmup Auto-Reply &amp; Bounce Monitoring (Optional)</h6>
+                    <p style="font-size:12px;color:#64748b;margin-bottom:12px;">Configure to pull replies into <strong>Unibox</strong>, auto-reply to warmup emails, and detect bounces.</p>
 
                     <div class="row g-3">
                         <div class="col-md-8">

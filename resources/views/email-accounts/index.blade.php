@@ -55,6 +55,28 @@
                         <span style="color:#94a3b8;">Sent</span>
                         <div style="color:#0f172a;font-weight:600;">{{ number_format($account->emails_sent) }}</div>
                     </div>
+                    <div class="col-12 pt-1 d-flex flex-wrap gap-1">
+                        @php($cap = $account->effectiveDailyLimit())
+                        @php($range = $account->effectiveDelayRange())
+                        <span class="badge bg-light text-dark border" style="font-weight:500;">
+                            Today: {{ $account->sentTodayCount() }}/{{ $cap !== null ? $cap : '∞' }}
+                        </span>
+                        @if($range)
+                            <span class="badge bg-light text-dark border" style="font-weight:500;">
+                                Delay: {{ $range[0] }}–{{ $range[1] }}s
+                            </span>
+                        @endif
+                        @if($account->warmup_enabled)
+                            <span class="badge bg-warning-subtle text-dark border border-warning-subtle" style="font-weight:500;">
+                                <i class="bi bi-fire me-1"></i>Warmup Day {{ $account->warmupDayNumber() }} ({{ $account->warmupProgressPercent() }}%)
+                            </span>
+                        @endif
+                        @if($account->hasImapConfigured())
+                            <span class="badge bg-info-subtle text-dark border border-info-subtle" style="font-weight:500;">
+                                IMAP / Unibox
+                            </span>
+                        @endif
+                    </div>
                 </div>
             </div>
             <div class="card-footer bg-transparent" style="padding:12px 16px;display:flex;gap:6px;flex-wrap:wrap;">

@@ -45,18 +45,23 @@ class AppServiceProvider extends ServiceProvider
         // (default Tailwind views render unstyled/huge without Tailwind CSS).
         Paginator::useBootstrapFive();
 
-        // Sidebar "Live Tracker" badge: active (queued/processing) campaigns +
-        // failed_jobs needing attention. Cheap cached count so it never slows nav.
+        // Sidebar badges: Live Tracker active/failed + Unibox unread count.
         View::composer('layouts.app', function ($view) {
             try {
                 $active = \App\Models\OneTimeSender::whereIn('status', ['queued', 'processing'])->count();
                 $failed = config('queue.default') === 'database'
                     ? DB::table('failed_jobs')->count()
                     : 0;
+                $uniboxUnread = \Illuminate\Support\Facades\Schema::hasTable('inbox_messages')
+                    ? \App\Models\InboxMessage::visibleInUnibox()->inbound()->unread()->count()
+                    : 0;
                 $view->with('trackerBadgeActive', (int) $active)
-                    ->with('trackerBadgeFailed', (int) $failed);
+                    ->with('trackerBadgeFailed', (int) $failed)
+                    ->with('uniboxUnreadCount', (int) $uniboxUnread);
             } catch (\Throwable $t) {
-                $view->with('trackerBadgeActive', 0)->with('trackerBadgeFailed', 0);
+                $view->with('trackerBadgeActive', 0)
+                    ->with('trackerBadgeFailed', 0)
+                    ->with('uniboxUnreadCount', 0);
             }
         });
 

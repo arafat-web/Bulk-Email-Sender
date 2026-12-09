@@ -8,6 +8,7 @@ use App\Models\EmailAccount;
 use App\Models\EmailTemplate;
 use App\Models\OneTimeSender;
 use App\Models\TempMailAddress;
+use App\Services\SendingThrottleService;
 use Exception;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -33,8 +34,9 @@ class InstantCampaignController extends Controller
         }
 
         $keywords = \App\Models\EmailKeyword::active()->orderBy('key')->get();
+        $emailAccounts = EmailAccount::active()->orderByDesc('is_default')->orderBy('name')->get();
 
-        return view('instant-campaign.create', compact('templates', 'selectedTemplate', 'keywords'));
+        return view('instant-campaign.create', compact('templates', 'selectedTemplate', 'keywords', 'emailAccounts'));
     }
 
     public function import(Request $request)
@@ -53,6 +55,15 @@ class InstantCampaignController extends Controller
                 'subject' => 'required|string|max:255',
                 'body' => 'required|string|max:65535',
                 'template_id' => 'nullable|exists:email_templates,id',
+                'rotate_inboxes' => 'nullable|boolean',
+                'email_account_ids' => 'nullable|array',
+                'email_account_ids.*' => 'integer|exists:email_accounts,id',
+                'min_delay_seconds' => 'nullable|integer|min:0|max:3600',
+                'max_delay_seconds' => ['nullable', 'integer', 'min:0', 'max:3600', function ($attr, $val, $fail) use ($request) {
+                    if ($val !== null && $request->filled('min_delay_seconds') && (int) $val < (int) $request->input('min_delay_seconds')) {
+                        $fail('The max delay must be greater than or equal to the min delay.');
+                    }
+                }],
             ], [
                 'file.required' => 'Please upload an Excel or CSV file.',
                 'file.file' => 'The uploaded file is not valid.',
@@ -154,21 +165,35 @@ class InstantCampaignController extends Controller
                 $queueConnection = config('queue.default');
                 $useDelay = $queueConnection !== 'sync';
 
+                // Determine sending inbox pool (default single inbox OR multi-inbox rotation across 50+ accounts)
+                $sendingAccounts = collect([$defaultEmailAccount]);
+                if ($request->boolean('rotate_inboxes')) {
+                    $selectedIds = array_filter((array) $request->input('email_account_ids', []));
+                    $poolQuery = EmailAccount::active()->orderByDesc('is_default')->orderBy('id');
+                    if (! empty($selectedIds)) {
+                        $poolQuery->whereIn('id', $selectedIds);
+                    }
+                    $pool = $poolQuery->get();
+                    if ($pool->isNotEmpty()) {
+                        $sendingAccounts = $pool;
+                    }
+                }
+
+                $overrideMin = $request->filled('min_delay_seconds') ? (int) $request->input('min_delay_seconds') : null;
+                $overrideMax = $request->filled('max_delay_seconds') ? (int) $request->input('max_delay_seconds') : null;
+
                 $campaignId = $campaign->id;
                 $now = now()->toDateTimeString();
                 // Pre-create recipient rows so the tracker shows Pending/Skipped totals
                 // immediately — even before the queue worker picks jobs up.
                 $recipientRows = [];
                 $skippedCount = 0;
-                $queuedCount = 0;
-                $offset = 0;
-                $perMinute = max(1, (int) config('email_sender.rate_per_minute', 6));
-                $interval = (int) ceil(60 / $perMinute);
+                $queuedEntries = [];
                 $verifier = app(\App\Services\EmailVerifier::class);
 
                 TempMailAddress::forUser(auth()->id())
                     ->select('id', 'email', 'first_name', 'last_name', 'company', 'phone', 'notes')
-                    ->chunkById(500, function ($rows) use (&$recipientRows, &$skippedCount, &$queuedCount, &$offset, $campaignId, $now, $mailData, $useDelay, $interval, $verifier) {
+                    ->chunkById(500, function ($rows) use (&$recipientRows, &$skippedCount, &$queuedEntries, $campaignId, $now, $verifier) {
                         foreach ($rows as $row) {
                             $email = strtolower(trim((string) $row->email));
                             if ($email === '') {
@@ -218,25 +243,37 @@ class InstantCampaignController extends Controller
                                 'created_at' => $now,
                                 'updated_at' => $now,
                             ];
-                            $queuedCount++;
 
-                            // Pass the uploaded row so per-recipient [keywords] resolve from CSV data
-                            $job = SendEmailJob::dispatch(
-                                $email,
-                                $mailData,
-                                $row->only(['email', 'first_name', 'last_name', 'company', 'phone', 'notes'])
-                            );
-                            if ($useDelay) {
-                                $job->onQueue('emails')->delay(now()->addSeconds($offset * $interval));
-                            }
-                            $offset++;
+                            $queuedEntries[] = [
+                                'email' => $email,
+                                'data' => $row->only(['email', 'first_name', 'last_name', 'company', 'phone', 'notes']),
+                            ];
                         }
                     });
+
+                $queuedCount = count($queuedEntries);
 
                 if ($queuedCount === 0) {
                     DB::rollBack();
 
                     return back()->with('error', 'All recipients in this file are invalid or unsubscribed. No emails were queued.');
+                }
+
+                // Build randomized per-inbox staggered schedule (respects 60-180s random jitter + daily/warmup caps)
+                $throttle = app(SendingThrottleService::class);
+                $schedule = $throttle->buildDispatchSchedule($sendingAccounts, $queuedCount, $overrideMin, $overrideMax);
+
+                foreach ($queuedEntries as $idx => $entry) {
+                    $slot = $schedule[$idx];
+                    /** @var EmailAccount $slotAccount */
+                    $slotAccount = $slot['account'];
+                    $jobMailData = $mailData;
+                    $jobMailData['email_account_id'] = $slotAccount->id;
+
+                    $job = SendEmailJob::dispatch($entry['email'], $jobMailData, $entry['data']);
+                    if ($useDelay) {
+                        $job->onQueue('emails')->delay($slot['delay_at']);
+                    }
                 }
 
                 foreach (array_chunk($recipientRows, 500, true) as $chunk) {
