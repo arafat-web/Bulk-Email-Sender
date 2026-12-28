@@ -108,6 +108,7 @@ if ($dryRun) {
     echo '[dry-run] Would call: queue:work '.http_build_query($drain['params'], '', ' ').PHP_EOL;
     echo '[dry-run] Finalize tick (minute '.$nowMinute.'): '.($finalize ? 'YES' : 'no').PHP_EOL;
     echo '[dry-run] Bounce scan tick (minute '.$nowMinute.'): '.($checkBounces ? 'YES' : 'no').PHP_EOL;
+    echo '[dry-run] GREEN-API campaigns & poll tick: YES'.PHP_EOL;
     flock($lock, LOCK_UN);
     fclose($lock);
     exit(0);
@@ -143,6 +144,24 @@ if ($checkBounces) {
         fwrite(STDERR, '[schedule.php] email:check-bounces failed: '.$e->getMessage().PHP_EOL);
         $exit = 1;
     }
+}
+
+try {
+    $code = $kernel->call('messaging:process-campaigns');
+    echo $kernel->output().PHP_EOL;
+    $exit = $exit ?: $code;
+} catch (Throwable $e) {
+    fwrite(STDERR, '[schedule.php] messaging:process-campaigns failed: '.$e->getMessage().PHP_EOL);
+    $exit = 1;
+}
+
+try {
+    $code = $kernel->call('green-api:poll');
+    echo $kernel->output().PHP_EOL;
+    $exit = $exit ?: $code;
+} catch (Throwable $e) {
+    fwrite(STDERR, '[schedule.php] green-api:poll failed: '.$e->getMessage().PHP_EOL);
+    $exit = 1;
 }
 
 // NOTE: queue:failed:purge (daily prune from Kernel.php) is intentionally

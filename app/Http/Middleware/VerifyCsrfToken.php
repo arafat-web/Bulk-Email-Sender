@@ -16,5 +16,7 @@ class VerifyCsrfToken extends Middleware
         // Signed URL signature protects against forgery.
         'unsubscribe',
         'unsubscribe/*',
+        // GREEN-API inbound webhooks (verified via per-instance secret path segment).
+        'webhooks/green-api/*',
     ];
 }

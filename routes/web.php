@@ -7,9 +7,12 @@ use App\Http\Controllers\EmailAccountController;
 use App\Http\Controllers\EmailKeywordController;
 use App\Http\Controllers\EmailTemplateController;
 use App\Http\Controllers\EmailTrackingController;
+use App\Http\Controllers\GreenApiInstanceController;
+use App\Http\Controllers\GreenApiWebhookController;
 use App\Http\Controllers\HomeController;
 use App\Http\Controllers\IndividualEmailController;
 use App\Http\Controllers\InstantCampaignController;
+use App\Http\Controllers\MessagingCampaignController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\UniboxController;
 use App\Http\Controllers\UnsubscribeController;
@@ -75,6 +78,7 @@ Route::middleware('auth')->group(function () {
     Route::get('/contacts/import/form', [ContactController::class, 'importForm'])->name('contacts.import.form');
     Route::post('/contacts/import', [ContactController::class, 'import'])->name('contacts.import');
     Route::post('/contacts/bulk-action', [ContactController::class, 'bulkAction'])->name('contacts.bulk-action');
+    Route::post('/contacts/verify-whatsapp', [ContactController::class, 'verifyWhatsapp'])->middleware('throttle:20,1')->name('contacts.verify-whatsapp');
     Route::get('/contacts/ids', [ContactController::class, 'ids'])->name('contacts.ids');
     Route::get('/contacts/export', [ContactController::class, 'export'])->name('contacts.export');
     Route::resource('contacts', ContactController::class);
@@ -109,6 +113,26 @@ Route::middleware('auth')->group(function () {
     Route::post('/warmup/run', [WarmupController::class, 'runNow'])->name('warmup.run');
     Route::post('/warmup/{emailAccount}/toggle', [WarmupController::class, 'toggle'])->name('warmup.toggle');
     Route::put('/warmup/{emailAccount}/settings', [WarmupController::class, 'updateSettings'])->name('warmup.settings');
+
+    // GREEN-API Unified Channel Instances (WhatsApp / Telegram / MAX)
+    Route::resource('green-api-instances', GreenApiInstanceController::class);
+    Route::post('/green-api-instances/{greenApiInstance}/set-default', [GreenApiInstanceController::class, 'setDefault'])->name('green-api-instances.set-default');
+    Route::post('/green-api-instances/{greenApiInstance}/toggle-active', [GreenApiInstanceController::class, 'toggleActive'])->name('green-api-instances.toggle-active');
+    Route::post('/green-api-instances/{greenApiInstance}/status', [GreenApiInstanceController::class, 'checkStatus'])->name('green-api-instances.status');
+    Route::get('/green-api-instances/{greenApiInstance}/qr', [GreenApiInstanceController::class, 'fetchQr'])->name('green-api-instances.qr');
+    Route::post('/green-api-instances/{greenApiInstance}/link-phone', [GreenApiInstanceController::class, 'linkPhone'])->name('green-api-instances.link-phone');
+    Route::post('/green-api-instances/{greenApiInstance}/reboot', [GreenApiInstanceController::class, 'reboot'])->name('green-api-instances.reboot');
+    Route::post('/green-api-instances/{greenApiInstance}/logout', [GreenApiInstanceController::class, 'logoutInstance'])->name('green-api-instances.logout');
+    Route::post('/green-api-instances/{greenApiInstance}/configure-webhook', [GreenApiInstanceController::class, 'configureWebhook'])->name('green-api-instances.configure-webhook');
+    Route::post('/green-api-instances/{greenApiInstance}/test-send', [GreenApiInstanceController::class, 'testSend'])->middleware('throttle:15,1')->name('green-api-instances.test-send');
+    Route::post('/green-api-instances/{greenApiInstance}/poll', [GreenApiInstanceController::class, 'pollNow'])->name('green-api-instances.poll');
+
+    // GREEN-API Bulk Messaging Campaigns
+    Route::resource('messaging-campaigns', MessagingCampaignController::class)->except(['edit', 'update']);
+    Route::get('/messaging-campaigns/{messagingCampaign}/live', [MessagingCampaignController::class, 'live'])->name('messaging-campaigns.live');
+    Route::post('/messaging-campaigns/{messagingCampaign}/pause', [MessagingCampaignController::class, 'pause'])->name('messaging-campaigns.pause');
+    Route::post('/messaging-campaigns/{messagingCampaign}/resume', [MessagingCampaignController::class, 'resume'])->name('messaging-campaigns.resume');
+    Route::post('/messaging-campaigns/{messagingCampaign}/retry-failed', [MessagingCampaignController::class, 'retryFailed'])->name('messaging-campaigns.retry-failed');
 });
 
 // Public unsubscribe routes (NO auth — recipients click from their inbox).
@@ -120,3 +144,7 @@ Route::post('/unsubscribe/one-click', [UnsubscribeController::class, 'oneClick']
 // Public open & click tracking endpoints (NO auth — hit from recipient inboxes).
 Route::get('/t/o/{token}.png', [EmailTrackingController::class, 'open'])->where('token', '[A-Za-z0-9]+')->name('track.open');
 Route::get('/t/c/{token}/{link}', [EmailTrackingController::class, 'click'])->where(['token' => '[A-Za-z0-9]+', 'link' => '[0-9]+'])->name('track.click');
+
+// Public GREEN-API webhook endpoint (NO auth — verified via per-instance secret).
+Route::post('/webhooks/green-api/{instance}/{secret}', [GreenApiWebhookController::class, 'handle'])
+    ->name('webhooks.green-api');

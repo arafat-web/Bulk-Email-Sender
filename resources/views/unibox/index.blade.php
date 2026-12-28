@@ -527,7 +527,7 @@
     <div>
         <h1 style="font-size:20px;font-weight:600;margin:0;letter-spacing:-0.3px;">Unibox</h1>
         <p style="font-size:13px;color:#64748b;margin:2px 0 0;">
-            Unified replies across <strong>{{ $counts['imap_accounts'] }}</strong> active IMAP inbox(es) &middot; {{ $totalUnread }} unread
+            Unified replies across <strong>{{ $counts['imap_accounts'] }}</strong> IMAP inbox(es) &amp; <strong>{{ $counts['green_instances'] ?? 0 }}</strong> GREEN-API instance(s) &middot; {{ $totalUnread }} unread
         </p>
     </div>
     <div class="d-flex gap-2">
@@ -564,6 +564,25 @@
         <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
     </div>
 @endif
+
+{{-- Channel Filter Bar (Unified Email + WhatsApp + Telegram + MAX) --}}
+<div class="d-flex flex-wrap gap-2 mb-3">
+    @foreach([
+        'all' => ['All Channels', 'bi-collection', $channelCounts['all'] ?? 0],
+        'email' => ['Email', 'bi-envelope', $channelCounts['email'] ?? 0],
+        'whatsapp' => ['WhatsApp', 'bi-whatsapp', $channelCounts['whatsapp'] ?? 0],
+        'telegram' => ['Telegram', 'bi-telegram', $channelCounts['telegram'] ?? 0],
+        'max' => ['MAX', 'bi-chat-dots-fill', $channelCounts['max'] ?? 0],
+    ] as $chKey => [$chLabel, $chIcon, $chCnt])
+        <a href="{{ route('unibox.index', array_filter(['filter' => $filter, 'channel' => $chKey, 'account_id' => $accountId, 'search' => $search])) }}"
+           class="btn btn-sm {{ ($channel ?? 'all') === $chKey ? 'btn-primary' : 'btn-outline-primary' }}">
+            <i class="bi {{ $chIcon }} me-1"></i>{{ $chLabel }}
+            @if($chCnt > 0)
+                <span class="badge {{ ($channel ?? 'all') === $chKey ? 'bg-light text-dark' : 'bg-dark text-white' }} ms-1" style="font-size:10px;">{{ $chCnt }}</span>
+            @endif
+        </a>
+    @endforeach
+</div>
 
 {{-- Unified Unibox Shell --}}
 <div class="unibox-shell">
@@ -749,8 +768,28 @@
                                     </div>
                                 @endif
                                 <div class="d-flex flex-wrap gap-1 mt-2">
-                                    @if($msg->emailAccount)
+                                    @if($msg->isGreenApiChannel())
+                                        <span class="unibox-pill" style="background:{{ $msg->channel === 'whatsapp' ? '#dcfce7' : ($msg->channel === 'telegram' ? '#e0f2fe' : '#f1f5f9') }};color:{{ $msg->channel === 'whatsapp' ? '#166534' : ($msg->channel === 'telegram' ? '#075985' : '#0f172a') }};border-color:transparent;">
+                                            <i class="bi {{ $msg->channel_icon }}"></i>{{ $msg->channel_label }}
+                                        </span>
+                                        @if($msg->greenApiInstance)
+                                            <span class="unibox-pill">{{ $msg->greenApiInstance->name }}</span>
+                                        @endif
+                                    @elseif($msg->emailAccount)
                                         <span class="unibox-pill"><i class="bi bi-envelope"></i>{{ $msg->emailAccount->email }}</span>
+                                    @endif
+                                    @if($msg->direction === 'outbound' && $msg->delivery_status)
+                                        <span class="unibox-pill" style="font-size:10px;">
+                                            @if($msg->delivery_status === 'read')
+                                                <i class="bi bi-check2-all text-primary"></i> read
+                                            @elseif($msg->delivery_status === 'delivered')
+                                                <i class="bi bi-check2-all text-success"></i> delivered
+                                            @elseif($msg->delivery_status === 'failed')
+                                                <i class="bi bi-exclamation-circle text-danger"></i> failed
+                                            @else
+                                                <i class="bi bi-check2"></i> sent
+                                            @endif
+                                        </span>
                                     @endif
                                     @if($msg->campaign)
                                         <span class="unibox-pill" style="background:#eff6ff;color:#1d4ed8;border-color:#bfdbfe;">Campaign #{{ $msg->campaign->id }}</span>
@@ -776,7 +815,14 @@
                     <div class="min-w-0">
                         <h5 class="mb-1 text-truncate" style="font-size:15px;font-weight:600;color:#0f172a;">{{ $selectedMessage->subject }}</h5>
                         <div class="d-flex flex-wrap align-items-center gap-2" style="font-size:12px;color:#64748b;">
-                            <span class="unibox-pill"><i class="bi bi-inboxes"></i>{{ $selectedMessage->emailAccount?->email ?? 'Unknown' }}</span>
+                            @if($selectedMessage->isGreenApiChannel())
+                                <span class="unibox-pill"><i class="bi {{ $selectedMessage->channel_icon }}"></i>{{ $selectedMessage->channel_label }} &middot; {{ $selectedMessage->greenApiInstance?->name ?? 'Instance' }}</span>
+                                @if($selectedMessage->chat_id)
+                                    <span class="unibox-pill"><code>{{ $selectedMessage->chat_id }}</code></span>
+                                @endif
+                            @else
+                                <span class="unibox-pill"><i class="bi bi-inboxes"></i>{{ $selectedMessage->emailAccount?->email ?? 'Unknown' }}</span>
+                            @endif
                             @if($selectedMessage->contact)
                                 <a href="{{ route('contacts.edit', $selectedMessage->contact) }}" class="unibox-pill text-decoration-none" style="color:#0f172a;">
                                     <i class="bi bi-person"></i>{{ $selectedMessage->contact->name ?: $selectedMessage->contact->email }}
@@ -843,19 +889,32 @@
                     <form action="{{ route('unibox.reply', $selectedMessage) }}" method="POST">
                         @csrf
                         <input type="hidden" name="filter" value="{{ $filter }}">
+                        <input type="hidden" name="channel" value="{{ $channel ?? 'all' }}">
                         @if($accountId)
                             <input type="hidden" name="account_id" value="{{ $accountId }}">
                         @endif
+                        @if($instanceId ?? null)
+                            <input type="hidden" name="instance_id" value="{{ $instanceId }}">
+                        @endif
                         <div class="unibox-composer-box">
                             <div class="unibox-composer-meta">
-                                <i class="bi bi-reply-fill text-dark"></i>
-                                <span>From <strong>{{ $selectedMessage->emailAccount?->email }}</strong></span>
-                                <span style="color:#cbd5e1;">&rarr;</span>
-                                <span>To <strong>{{ $selectedMessage->direction === 'inbound' ? $selectedMessage->from_email : $selectedMessage->to_email }}</strong></span>
+                                @if($selectedMessage->isGreenApiChannel())
+                                    <i class="bi {{ $selectedMessage->channel_icon }} text-success"></i>
+                                    <span>From <strong>{{ $selectedMessage->greenApiInstance?->name ?? 'GREEN-API Instance' }}</strong></span>
+                                    <span style="color:#cbd5e1;">&rarr;</span>
+                                    <span>To <strong>{{ $selectedMessage->direction === 'inbound' ? $selectedMessage->from_email : $selectedMessage->to_email }}</strong></span>
+                                @else
+                                    <i class="bi bi-reply-fill text-dark"></i>
+                                    <span>From <strong>{{ $selectedMessage->emailAccount?->email }}</strong></span>
+                                    <span style="color:#cbd5e1;">&rarr;</span>
+                                    <span>To <strong>{{ $selectedMessage->direction === 'inbound' ? $selectedMessage->from_email : $selectedMessage->to_email }}</strong></span>
+                                @endif
                             </div>
-                            <textarea name="body" rows="4" class="form-control @error('body') is-invalid @enderror" placeholder="Write your reply..." required>{{ old('body') }}</textarea>
+                            <textarea name="body" rows="4" class="form-control @error('body') is-invalid @enderror" placeholder="{{ $selectedMessage->isGreenApiChannel() ? 'Write your '.$selectedMessage->channel_label.' reply...' : 'Write your reply...' }}" required>{{ old('body') }}</textarea>
                             <div class="unibox-composer-footer">
-                                <span style="font-size:11px;color:#94a3b8;">Sends via receiving inbox SMTP with In-Reply-To threading</span>
+                                <span style="font-size:11px;color:#94a3b8;">
+                                    {{ $selectedMessage->isGreenApiChannel() ? 'Sends via GREEN-API ('.$selectedMessage->channel_label.') with quoted message threading' : 'Sends via receiving inbox SMTP with In-Reply-To threading' }}
+                                </span>
                                 <button type="submit" class="btn btn-primary btn-sm">
                                     <i class="bi bi-send me-1"></i>Send Reply
                                 </button>

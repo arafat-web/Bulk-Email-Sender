@@ -51,6 +51,17 @@ class Kernel extends ConsoleKernel
         $schedule->command('email:run-warmup')
             ->hourly()
             ->withoutOverlapping(30);
+
+        // Dispatch due scheduled GREEN-API campaigns and finalize completed ones.
+        $schedule->command('messaging:process-campaigns')
+            ->everyMinute()
+            ->withoutOverlapping(10);
+
+        // Poll incoming messages and delivery statuses from GREEN-API HTTP queue
+        // (works even on local/shared hosts without public webhook URLs).
+        $schedule->command('green-api:poll')
+            ->everyMinute()
+            ->withoutOverlapping(5);
     }
 
     /**

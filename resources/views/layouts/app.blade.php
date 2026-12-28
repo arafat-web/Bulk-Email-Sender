@@ -555,6 +555,24 @@
                 </div>
 
                 <div class="nav-section">
+                    <div class="nav-section-title">Messaging</div>
+                    <ul class="navbar-nav flex-column">
+                        <li class="nav-item">
+                            <a class="nav-link {{ request()->routeIs('messaging-campaigns.*') ? 'active' : '' }}" href="{{ route('messaging-campaigns.index') }}">
+                                <i class="bi bi-whatsapp"></i>
+                                <span>WA Campaigns</span>
+                            </a>
+                        </li>
+                        <li class="nav-item">
+                            <a class="nav-link {{ request()->routeIs('green-api-instances.*') ? 'active' : '' }}" href="{{ route('green-api-instances.index') }}">
+                                <i class="bi bi-qr-code"></i>
+                                <span>Channel Instances</span>
+                            </a>
+                        </li>
+                    </ul>
+                </div>
+
+                <div class="nav-section">
                     <div class="nav-section-title">Management</div>
                     <ul class="navbar-nav flex-column">
                         <li class="nav-item">

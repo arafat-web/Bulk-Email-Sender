@@ -12,15 +12,20 @@ class InboxMessage extends Model
     use HasFactory;
 
     protected $fillable = [
+        'channel',
         'email_account_id',
+        'green_api_instance_id',
         'campaign_id',
         'contact_id',
         'imap_uid',
         'folder',
         'direction',
+        'delivery_status',
         'message_id',
+        'provider_message_id',
         'in_reply_to',
         'thread_key',
+        'chat_id',
         'from_email',
         'from_name',
         'to_email',
@@ -28,6 +33,8 @@ class InboxMessage extends Model
         'body_text',
         'body_html',
         'snippet',
+        'media_url',
+        'media_type',
         'is_read',
         'is_starred',
         'is_archived',
@@ -49,6 +56,46 @@ class InboxMessage extends Model
     public function emailAccount(): BelongsTo
     {
         return $this->belongsTo(EmailAccount::class);
+    }
+
+    public function greenApiInstance(): BelongsTo
+    {
+        return $this->belongsTo(GreenApiInstance::class);
+    }
+
+    public function isEmailChannel(): bool
+    {
+        return empty($this->channel) || $this->channel === 'email';
+    }
+
+    public function isGreenApiChannel(): bool
+    {
+        return in_array($this->channel, ['whatsapp', 'telegram', 'max'], true);
+    }
+
+    public function getChannelLabelAttribute(): string
+    {
+        return match ($this->channel) {
+            'whatsapp' => 'WhatsApp',
+            'telegram' => 'Telegram',
+            'max' => 'MAX',
+            default => 'Email',
+        };
+    }
+
+    public function getChannelIconAttribute(): string
+    {
+        return match ($this->channel) {
+            'whatsapp' => 'bi-whatsapp',
+            'telegram' => 'bi-telegram',
+            'max' => 'bi-chat-dots-fill',
+            default => 'bi-envelope',
+        };
+    }
+
+    public static function buildChatThreadKey(int $instanceId, string $chatId): string
+    {
+        return hash('sha256', 'green_api|'.$instanceId.'|'.strtolower(trim($chatId)));
     }
 
     public function campaign(): BelongsTo

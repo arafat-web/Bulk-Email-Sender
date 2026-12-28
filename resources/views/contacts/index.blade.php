@@ -23,6 +23,12 @@
                 <li><button type="button" class="dropdown-item" onclick="exportContacts('selected')">Export selected only</button></li>
             </ul>
         </div>
+        <form action="{{ route('contacts.verify-whatsapp') }}" method="POST" class="d-inline" onsubmit="return confirm('Verify up to 50 unchecked contacts with phone numbers on WhatsApp?')">
+            @csrf
+            <button type="submit" class="btn btn-outline-success btn-sm">
+                <i class="bi bi-whatsapp me-1"></i>Verify WhatsApp
+            </button>
+        </form>
         <a href="{{ route('contacts.create') }}" class="btn btn-primary btn-sm">Add Contact</a>
         <a href="{{ route('contacts.import.form') }}" class="btn btn-outline-primary btn-sm">Import</a>
     </div>
@@ -139,6 +145,16 @@
                                     <td>
                                         <div style="font-weight:600;color:#0f172a;">{{ $contact->full_name }}</div>
                                         <div style="font-size:12px;color:#64748b;">{{ $contact->email }}</div>
+                                        @if($contact->phone)
+                                            <div class="d-flex align-items-center gap-1" style="font-size:12px;color:#64748b;">
+                                                <span><i class="bi bi-telephone me-1"></i>{{ $contact->phone }}</span>
+                                                @if($contact->whatsapp_exists === true)
+                                                    <span class="badge bg-success py-0 px-1" style="font-size:10px;" title="Verified on WhatsApp"><i class="bi bi-whatsapp"></i> WA</span>
+                                                @elseif($contact->whatsapp_exists === false)
+                                                    <span class="badge bg-secondary py-0 px-1" style="font-size:10px;" title="Not on WhatsApp">No WA</span>
+                                                @endif
+                                            </div>
+                                        @endif
                                         @if($contact->company)
                                             <div style="font-size:12px;color:#94a3b8;">{{ $contact->company }}</div>
                                         @endif

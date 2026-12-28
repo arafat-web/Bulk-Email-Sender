@@ -426,4 +426,68 @@ class ContactController extends Controller
                 return back()->with('success', 'Status updated for selected contacts.');
         }
     }
+
+    /**
+     * Verify phone numbers on WhatsApp using GREEN-API CheckWhatsapp.
+     */
+    public function verifyWhatsapp(
+        Request $request,
+        \App\Services\GreenApi\GreenApiClient $client
+    ) {
+        $instance = $request->filled('instance_id')
+            ? \App\Models\GreenApiInstance::find((int) $request->input('instance_id'))
+            : \App\Models\GreenApiInstance::getDefault('whatsapp');
+
+        if (! $instance || ! $instance->is_active) {
+            return back()->with('error', 'No active WhatsApp GREEN-API instance configured. Add one under Channel Instances first.');
+        }
+
+        $query = EmailContact::where('user_id', Auth::id())
+            ->whereNotNull('phone')
+            ->where('phone', '!=', '');
+
+        if ($request->filled('contacts')) {
+            $query->whereIn('id', (array) $request->input('contacts'));
+        } else {
+            // By default, verify unchecked contacts first (capped at 50 per click to respect API rate limits)
+            $query->whereNull('whatsapp_checked_at');
+        }
+
+        $contacts = $query->limit(50)->get();
+
+        if ($contacts->isEmpty()) {
+            return back()->with('warning', 'No contacts with phone numbers need WhatsApp verification right now.');
+        }
+
+        $verified = 0;
+        $notFound = 0;
+        $errors = 0;
+
+        foreach ($contacts as $contact) {
+            try {
+                $res = $client->checkWhatsapp($instance, (string) $contact->phone);
+                $contact->update([
+                    'whatsapp_exists' => $res['existsWhatsapp'],
+                    'whatsapp_chat_id' => $res['chatId'],
+                    'whatsapp_checked_at' => now(),
+                ]);
+
+                if ($res['existsWhatsapp']) {
+                    $verified++;
+                } else {
+                    $notFound++;
+                }
+            } catch (Throwable $e) {
+                $errors++;
+                if ($errors >= 3) {
+                    return back()->with('error', "Stopped after {$errors} error(s): {$e->getMessage()}");
+                }
+            }
+        }
+
+        $msg = "Checked {$contacts->count()} contact(s): {$verified} active on WhatsApp, {$notFound} not registered"
+            .($errors > 0 ? ", {$errors} failed." : '.');
+
+        return back()->with($errors > 0 ? 'warning' : 'success', $msg);
+    }
 }

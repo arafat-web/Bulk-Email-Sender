@@ -16,6 +16,9 @@ class EmailContact extends Model
         'first_name',
         'last_name',
         'phone',
+        'whatsapp_chat_id',
+        'whatsapp_exists',
+        'whatsapp_checked_at',
         'company',
         'notes',
         'status',
@@ -25,6 +28,8 @@ class EmailContact extends Model
 
     protected $casts = [
         'last_emailed_at' => 'datetime',
+        'whatsapp_exists' => 'boolean',
+        'whatsapp_checked_at' => 'datetime',
     ];
 
     /**

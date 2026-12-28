@@ -53,6 +53,7 @@
 - ✅ Excel/CSV import (`maatwebsite/excel` 4.x) and CSV export
 - ✅ Multi-SMTP account management with encrypted credentials
 - ✅ Real-time delivery tracking and automatic retries
+- ✅ **GREEN-API Omnichannel Messaging** — WhatsApp-first (Telegram & MAX ready) bulk campaigns, media uploads, `CheckWhatsapp` verification, anti-ban throttling/rotation, webhook + polling sync, and unified **Unibox** replies
 
 ---
 
@@ -95,9 +96,10 @@
    TINYMCE_API_KEY=no-api-key
    ```
 
-3. **Run migrations & seeders**
+3. **Run migrations, seeders & storage link**
    ```bash
    php artisan migrate --seed
+   php artisan storage:link
    ```
 
 4. **Start the app and queue worker**
@@ -289,6 +291,47 @@ Run `crontab -e -u www-data` and add:
 2. Assign tags to contacts for organization
 3. Send targeted emails to specific tag groups
 4. Filter contacts by tags for better management
+
+### 💬 **GREEN-API Messaging (WhatsApp, Telegram & MAX)**
+
+1. **Optional `.env` Configuration**
+   ```env
+   GREEN_API_DEFAULT_URL=https://api.green-api.com
+   GREEN_API_TIMEOUT=20
+   GREEN_API_MIN_DELAY_SECONDS=15
+   GREEN_API_MAX_DELAY_SECONDS=45
+   GREEN_API_DEFAULT_DAILY_LIMIT=100
+   # Digits only (e.g. 880 for Bangladesh, 1 for US) to auto-normalize local numbers like 017...
+   GREEN_API_DEFAULT_COUNTRY_CODE=880
+   GREEN_API_POLL_MAX=50
+   # Optional global fallback secret (each instance generates its own unique secret automatically)
+   # GREEN_API_WEBHOOK_SECRET=
+   ```
+   Make sure you have run `php artisan migrate` and `php artisan storage:link` (needed for local media/document uploads).
+
+2. **Connect a Channel Instance**
+   - Go to **Messaging → Channel Instances → Add Instance**.
+   - Choose channel (`WhatsApp`, `Telegram`, or `MAX Messenger`) and enter `apiUrl`, optional `mediaUrl`, `idInstance`, and `apiTokenInstance` from your [GREEN-API Console](https://green-api.com/en) (tokens are encrypted with Laravel `Crypt`).
+   - Set **Daily Message Limit** and **Min/Max Delay (sec)** for anti-ban throttling.
+   - Click **Manage → Load QR Code** (or **Link by phone number**), scan from your app, and click **Check Status** to confirm `authorized`.
+   - Use **Send Test** to verify outbound messaging immediately.
+
+3. **Real-Time Webhooks vs. HTTP Polling (Dual Sync)**
+   - **Public HTTPS domain (recommended):** Open the instance page and click **Push to GREEN-API** to register `POST /webhooks/green-api/{instance}/{secret}` automatically for live `sent` / `delivered` / `read` statuses and incoming replies.
+   - **Local / shared hosting (no public URL):** No webhook setup needed — the scheduler automatically polls GREEN-API's HTTP queue via `php artisan green-api:poll` every minute (or click **Poll Queue** manually).
+
+4. **Verify WhatsApp Numbers**
+   - On **Contacts**, click **Verify WhatsApp** to run `CheckWhatsapp` on up to 50 unchecked contacts with phone numbers. Verified contacts receive a **WA** badge and can be targeted exclusively in campaigns.
+
+5. **Launch Messaging Campaigns**
+   - Go to **Messaging → WA Campaigns → New Campaign**.
+   - Select audience (by **Tag**, **Untagged**, **All Contacts with Phone**, or paste `phone|Name` lines), optionally toggle **Only WhatsApp-verified** and **Rotate across active instances**.
+   - Use dynamic `[keywords]` (same Keyword Config as emails), attach media/documents (upload or URL), and launch immediately or schedule (`messaging:process-campaigns` dispatches due campaigns every minute).
+   - Monitor live **Pending / Sent / Delivered / Read / Failed** counters on the campaign page.
+
+6. **Unified Unibox Replies**
+   - All incoming WhatsApp, Telegram, and MAX messages appear inside **Unibox** alongside Email threads.
+   - Filter by channel (**All / Email / WhatsApp / Telegram / MAX**), view delivery ticks on outbound messages, and reply directly from the receiving GREEN-API instance with quoted message threading.
 
 ### 📊 **Dashboard**
 - Top row: **Total Campaigns / Campaign Emails / Individual Emails / Total Sent** (equal height/width cards)
