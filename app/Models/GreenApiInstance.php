@@ -177,8 +177,8 @@ class GreenApiInstance extends Model
 
     public function effectiveDailyLimit(): ?int
     {
-        if ($this->daily_limit !== null && (int) $this->daily_limit > 0) {
-            return (int) $this->daily_limit;
+        if ($this->daily_limit !== null) {
+            return (int) $this->daily_limit > 0 ? (int) $this->daily_limit : null;
         }
 
         $global = (int) config('green_api.default_daily_limit', 0);

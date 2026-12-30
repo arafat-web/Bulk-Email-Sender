@@ -173,11 +173,17 @@ class UniboxController extends Controller
         GreenApiWebhookProcessor $greenProcessor
     ) {
         $accountId = $request->filled('account_id') ? (int) $request->get('account_id') : null;
-        $imapResult = $syncService->syncAllAccounts($accountId, sinceDays: 14, maxPerAccount: 50);
+        $instanceId = $request->filled('instance_id') ? (int) $request->get('instance_id') : null;
+
+        $imapResult = $instanceId === null
+            ? $syncService->syncAllAccounts($accountId, sinceDays: 14, maxPerAccount: 50)
+            : ['accounts' => 0, 'replies' => 0, 'warmups' => 0, 'bounces' => 0, 'errors' => []];
 
         $greenEvents = 0;
         $greenErrors = [];
-        $activeGreenInstances = GreenApiInstance::active()->get();
+        $activeGreenInstances = $accountId === null
+            ? GreenApiInstance::active()->when($instanceId, fn ($q) => $q->where('id', $instanceId))->get()
+            : collect();
         $maxPoll = max(1, (int) config('green_api.poll_max_per_run', 50));
 
         if ($accountId === null) {

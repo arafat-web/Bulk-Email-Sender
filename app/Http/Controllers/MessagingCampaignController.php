@@ -104,14 +104,17 @@ class MessagingCampaignController extends Controller
             ? GreenApiInstance::find($validated['green_api_instance_id'])
             : GreenApiInstance::getDefault($channel);
 
-        if (! $instance && ! $request->boolean('rotate_instances')) {
+        if ($instance && $instance->channel !== $channel) {
+            $channel = $instance->channel;
+        }
+
+        $hasRotatedCandidate = $request->boolean('rotate_instances')
+            && GreenApiInstance::active()->channel($channel)->where('status', '!=', 'blocked')->exists();
+
+        if (! $instance && ! $hasRotatedCandidate) {
             return back()
                 ->withErrors(['green_api_instance_id' => "No active {$channel} instance configured. Add one under Channel Instances first."])
                 ->withInput();
-        }
-
-        if ($instance && $instance->channel !== $channel) {
-            $channel = $instance->channel;
         }
 
         // Gather recipients cleanly with deduplication by normalized chatId
@@ -322,8 +325,14 @@ class MessagingCampaignController extends Controller
 
         foreach ($recipients as $index => $recipient) {
             // Send first message right away, apply jittered anti-ban delay to subsequent ones
-            if ($index > 0 && $instance) {
-                $cumulativeDelay += $throttle->nextDelaySeconds($instance);
+            if ($index > 0) {
+                if ($instance) {
+                    $cumulativeDelay += $throttle->nextDelaySeconds($instance);
+                } else {
+                    $minD = max(0, (int) config('green_api.min_delay_seconds', 15));
+                    $maxD = max($minD, (int) config('green_api.max_delay_seconds', 45));
+                    $cumulativeDelay += $maxD > $minD ? random_int($minD, $maxD) : $minD;
+                }
             }
 
             $job = new SendGreenApiMessageJob($recipient->id);

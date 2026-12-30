@@ -536,6 +536,9 @@
             @if($accountId)
                 <input type="hidden" name="account_id" value="{{ $accountId }}">
             @endif
+            @if($instanceId ?? null)
+                <input type="hidden" name="instance_id" value="{{ $instanceId }}">
+            @endif
             <button type="submit" class="btn btn-primary btn-sm">
                 <i class="bi bi-arrow-repeat me-1"></i>Sync Inboxes Now
             </button>
@@ -574,7 +577,16 @@
         'telegram' => ['Telegram', 'bi-telegram', $channelCounts['telegram'] ?? 0],
         'max' => ['MAX', 'bi-chat-dots-fill', $channelCounts['max'] ?? 0],
     ] as $chKey => [$chLabel, $chIcon, $chCnt])
-        <a href="{{ route('unibox.index', array_filter(['filter' => $filter, 'channel' => $chKey, 'account_id' => $accountId, 'search' => $search])) }}"
+        @php
+            $chParams = ['filter' => $filter, 'channel' => $chKey, 'search' => $search];
+            if (in_array($chKey, ['all', 'email'], true) && $accountId) {
+                $chParams['account_id'] = $accountId;
+            }
+            if ($chKey === ($channel ?? 'all') && ($instanceId ?? null)) {
+                $chParams['instance_id'] = $instanceId;
+            }
+        @endphp
+        <a href="{{ route('unibox.index', array_filter($chParams)) }}"
            class="btn btn-sm {{ ($channel ?? 'all') === $chKey ? 'btn-primary' : 'btn-outline-primary' }}">
             <i class="bi {{ $chIcon }} me-1"></i>{{ $chLabel }}
             @if($chCnt > 0)
@@ -597,7 +609,7 @@
                 'sent' => ['Sent', 'bi-send', $counts['sent']],
                 'archived' => ['Archived', 'bi-archive', $counts['archived']],
             ] as $key => [$label, $icon, $cnt])
-                <a href="{{ route('unibox.index', array_filter(['filter' => $key, 'account_id' => $accountId, 'search' => $search])) }}"
+                <a href="{{ route('unibox.index', array_filter(['filter' => $key, 'channel' => ($channel ?? 'all') !== 'all' ? $channel : null, 'account_id' => $accountId, 'instance_id' => $instanceId ?? null, 'search' => $search])) }}"
                    class="unibox-tab {{ $filter === $key ? 'active' : '' }}">
                     <i class="bi {{ $icon }}" style="font-size:12px;"></i>
                     <span>{{ $label }}</span>
@@ -633,7 +645,7 @@
                     </div>
 
                     <div class="inbox-dropdown-list" id="inboxDropdownList">
-                        <a href="{{ route('unibox.index', array_filter(['filter' => $filter, 'search' => $search])) }}"
+                        <a href="{{ route('unibox.index', array_filter(['filter' => $filter, 'channel' => ($channel ?? 'all') !== 'all' ? $channel : null, 'instance_id' => $instanceId ?? null, 'search' => $search])) }}"
                            class="inbox-dropdown-item {{ $accountId === null ? 'active' : '' }}"
                            data-inbox-search="all connected inboxes">
                             <div class="d-flex align-items-center gap-2 min-w-0">
@@ -689,13 +701,19 @@
             {{-- Search Input --}}
             <form method="GET" action="{{ route('unibox.index') }}" class="unibox-search-wrap">
                 <input type="hidden" name="filter" value="{{ $filter }}">
+                @if(($channel ?? 'all') !== 'all')
+                    <input type="hidden" name="channel" value="{{ $channel }}">
+                @endif
                 @if($accountId)
                     <input type="hidden" name="account_id" value="{{ $accountId }}">
+                @endif
+                @if($instanceId ?? null)
+                    <input type="hidden" name="instance_id" value="{{ $instanceId }}">
                 @endif
                 <i class="bi bi-search search-icon"></i>
                 <input type="text" name="search" class="unibox-search-input" value="{{ $search }}" placeholder="Search replies...">
                 @if($search)
-                    <a href="{{ route('unibox.index', array_filter(['filter' => $filter, 'account_id' => $accountId])) }}" class="unibox-search-clear" title="Clear search">
+                    <a href="{{ route('unibox.index', array_filter(['filter' => $filter, 'channel' => ($channel ?? 'all') !== 'all' ? $channel : null, 'account_id' => $accountId, 'instance_id' => $instanceId ?? null])) }}" class="unibox-search-clear" title="Clear search">
                         <i class="bi bi-x-circle-fill"></i>
                     </a>
                 @endif
@@ -743,7 +761,7 @@
                             $displaySender = $msg->direction === 'outbound' ? $msg->to_email : ($msg->from_name ?: $msg->from_email);
                             $initials = strtoupper(mb_substr(trim($displaySender), 0, 1));
                         @endphp
-                        <a href="{{ route('unibox.index', array_filter(['filter' => $filter, 'account_id' => $accountId, 'search' => $search, 'message' => $msg->id])) }}"
+                        <a href="{{ route('unibox.index', array_filter(['filter' => $filter, 'channel' => ($channel ?? 'all') !== 'all' ? $channel : null, 'account_id' => $accountId, 'instance_id' => $instanceId ?? null, 'search' => $search, 'message' => $msg->id])) }}"
                            class="unibox-list-item {{ $isSelected ? 'is-selected' : '' }} {{ $msg->is_read ? 'is-read' : 'is-unread' }}">
                             <div class="unibox-avatar">{{ $initials }}</div>
                             <div class="flex-fill min-w-0">
@@ -825,7 +843,7 @@
                             @endif
                             @if($selectedMessage->contact)
                                 <a href="{{ route('contacts.edit', $selectedMessage->contact) }}" class="unibox-pill text-decoration-none" style="color:#0f172a;">
-                                    <i class="bi bi-person"></i>{{ $selectedMessage->contact->name ?: $selectedMessage->contact->email }}
+                                    <i class="bi bi-person"></i>{{ $selectedMessage->contact->full_name ?: $selectedMessage->contact->email }}
                                 </a>
                             @endif
                         </div>

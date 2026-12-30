@@ -23,7 +23,9 @@ class SendGreenApiMessageJob implements ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
-    public int $tries = 3;
+    public int $tries = 25;
+
+    public int $maxExceptions = 3;
 
     public int $timeout = 120;
 
@@ -32,6 +34,11 @@ class SendGreenApiMessageJob implements ShouldQueue
     public function __construct(
         public int $recipientId
     ) {}
+
+    public function retryUntil(): \DateTime
+    {
+        return now()->addDays(7);
+    }
 
     public function handle(GreenApiClient $client, GreenApiThrottleService $throttle): void
     {
@@ -112,7 +119,7 @@ class SendGreenApiMessageJob implements ShouldQueue
                 'error' => $e->getMessage(),
             ]);
 
-            $isFinalAttempt = $this->attempts() >= $this->tries;
+            $isFinalAttempt = $recipient->attempts >= $this->maxExceptions;
 
             $recipient->update([
                 'green_api_instance_id' => $instance->id,

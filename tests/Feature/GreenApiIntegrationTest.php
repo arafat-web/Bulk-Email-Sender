@@ -180,6 +180,11 @@ class GreenApiIntegrationTest extends TestCase
         $campaign = MessagingCampaign::firstOrFail();
         $recipient = MessagingCampaignRecipient::firstOrFail();
 
+        $this->actingAs($user)
+            ->get(route('messaging-campaigns.show', $campaign))
+            ->assertOk()
+            ->assertSee('Launch Promo');
+
         Queue::assertPushed(SendGreenApiMessageJob::class, 1);
 
         Http::fake([
@@ -324,11 +329,33 @@ class GreenApiIntegrationTest extends TestCase
             'thread_key' => $inboundMsg->thread_key,
         ]);
 
-        // 5. Unibox page renders channel filters cleanly
+        // 5. Unibox page renders channel filters cleanly and preserves channel on tab links
         $this->actingAs($user)
             ->get(route('unibox.index', ['channel' => 'telegram']))
             ->assertOk()
-            ->assertSee('Interested! Send pricing.');
+            ->assertSee('Interested! Send pricing.')
+            ->assertSee('filter=unread&amp;channel=telegram', false);
+    }
+
+    public function test_instance_unlimited_daily_limit_and_partial_delay_validation(): void
+    {
+        $user = $this->makeUser();
+
+        $this->actingAs($user)->post(route('green-api-instances.store'), [
+            'name' => 'Unlimited WA',
+            'channel' => 'whatsapp',
+            'api_url' => 'https://api.green-api.com',
+            'id_instance' => '55005500',
+            'api_token_instance' => 'tok-unlimited',
+            'daily_limit' => 0,
+            'min_delay_seconds' => null,
+            'max_delay_seconds' => 30,
+        ])->assertRedirect();
+
+        $instance = GreenApiInstance::where('id_instance', '55005500')->firstOrFail();
+        $this->assertNull($instance->effectiveDailyLimit());
+        $this->assertTrue($instance->canSendToday());
+        $this->assertSame([15, 30], $instance->effectiveDelayRange());
     }
 
     public function test_polling_command_processes_and_deletes_notifications(): void

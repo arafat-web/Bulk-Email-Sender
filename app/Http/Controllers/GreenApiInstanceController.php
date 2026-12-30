@@ -67,7 +67,18 @@ class GreenApiInstanceController extends Controller
             'api_token_instance' => 'required|string|max:500',
             'daily_limit' => 'nullable|integer|min:0|max:100000',
             'min_delay_seconds' => 'nullable|integer|min:0|max:3600',
-            'max_delay_seconds' => 'nullable|integer|min:0|max:3600|gte:min_delay_seconds',
+            'max_delay_seconds' => [
+                'nullable',
+                'integer',
+                'min:0',
+                'max:3600',
+                function (string $attribute, mixed $value, \Closure $fail) use ($request): void {
+                    $min = $request->input('min_delay_seconds');
+                    if ($min !== null && $min !== '' && $value !== null && $value !== '' && (int) $value < (int) $min) {
+                        $fail('The max delay must be greater than or equal to the min delay.');
+                    }
+                },
+            ],
             'notes' => 'nullable|string|max:2000',
             'is_active' => 'nullable|boolean',
             'is_default' => 'nullable|boolean',
@@ -133,9 +144,21 @@ class GreenApiInstanceController extends Controller
             'api_token_instance' => 'nullable|string|max:500',
             'daily_limit' => 'nullable|integer|min:0|max:100000',
             'min_delay_seconds' => 'nullable|integer|min:0|max:3600',
-            'max_delay_seconds' => 'nullable|integer|min:0|max:3600|gte:min_delay_seconds',
+            'max_delay_seconds' => [
+                'nullable',
+                'integer',
+                'min:0',
+                'max:3600',
+                function (string $attribute, mixed $value, \Closure $fail) use ($request): void {
+                    $min = $request->input('min_delay_seconds');
+                    if ($min !== null && $min !== '' && $value !== null && $value !== '' && (int) $value < (int) $min) {
+                        $fail('The max delay must be greater than or equal to the min delay.');
+                    }
+                },
+            ],
             'notes' => 'nullable|string|max:2000',
             'is_active' => 'nullable|boolean',
+            'is_default' => 'nullable|boolean',
         ]);
 
         $updates = [

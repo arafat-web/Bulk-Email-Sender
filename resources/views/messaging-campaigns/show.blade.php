@@ -118,7 +118,7 @@
 
 <div class="d-flex gap-2 mb-3 flex-wrap">
     @foreach(['' => 'All', 'queued' => 'Queued', 'sent' => 'Sent', 'delivered' => 'Delivered', 'read' => 'Read', 'failed' => 'Failed'] as $k => $lbl)
-        <a href="{{ route('messaging-campaigns.show', array_filter(['messagingCampaign' => $campaign, 'status' => $k])) }}"
+        <a href="{{ route('messaging-campaigns.show', array_filter(['messaging_campaign' => $campaign, 'status' => $k])) }}"
            class="btn btn-sm {{ ($statusFilter ?? '') === $k ? 'btn-primary' : 'btn-outline-primary' }}">{{ $lbl }}</a>
     @endforeach
 </div>
